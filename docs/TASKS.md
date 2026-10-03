@@ -13,8 +13,18 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Tests (`patients/tests.py`, 8): anonymous redirect, sequential MRN, cross-hospital 404 and not listed, doctor cannot register, read audited, audit append-only, multi-hospital choose + foreign-hospital rejection, deactivation
   - Not covered yet: the MRN lock under real concurrency (SQLite ignores `select_for_update`; CI runs on Postgres but has no concurrent test); list/search views are not audited (only detail and register)
 - [ ] PostgreSQL row-level security as the second isolation layer
-- [ ] Staff management UI for hospital admins (invite, change role, deactivate)
-- [ ] Duplicate-patient warning on registration (same name + DOB / phone / CNIC)
+- [x] **Staff management UI for hospital admins** (branch `feat/m1-foundation`, 2026-10-03)
+  - New permission `staff.manage` (admin role only); `/staff/` lists the current hospital's memberships (active first) and adds staff by username + role; header shows a "Staff" link to admins
+  - Unknown username → new account with a random temporary password (`secrets.token_urlsafe`) shown once on the response page; existing user (e.g. from another hospital) joins without a password change; adding someone already on staff is a form error
+  - `/staff/<id>/` (POST only) changes role / active flag; 404 for another hospital's membership, 403 on the admin's own membership (no self-demotion lockout), 400 on an invalid role
+  - `staff.add` and `staff.update` write an `AuditEvent` (object = the membership; the new role is not stored in the event)
+  - Tests (`hospitals/tests.py`, 4): non-admin 403 + tenant-scoped list, new account + one-time password + audit + existing-user join + repeat rejected, role change + deactivation cuts access, self-edit 403 / foreign 404
+  - Not covered yet: no email invite, no forced password change on first login, no "last active admin" guard beyond self-edit (another admin can still demote you)
+- [x] **Duplicate-patient warning on registration** (branch `feat/m1-foundation`, 2026-10-03)
+  - `possible_duplicates()` in `patients/views.py`: same-hospital patients matching name (case-insensitive) + DOB, or phone, or CNIC; up to 10 shown
+  - A match re-renders the form with a warning table (MRN links to the record) and a "none of these is this patient" checkbox; the record is only saved once that box is ticked
+  - Tests (2): CNIC match blocks until confirmed; name + DOB match found, a matching phone in another hospital is never shown
+  - Not covered yet: exact match only (phone formats like `0300-1234567` vs `03001234567` and name spelling variants slip past); showing matches is not audited (same as list/search)
 
 ## Milestone 2 — OPD
 - [ ] Departments and doctor schedules

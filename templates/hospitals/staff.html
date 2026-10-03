@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Staff{% endblock %}
+{% block content %}
+<h1>Staff</h1>
+{% if temp_password %}
+  <p role="alert">Account created. Temporary password (shown only once, give it to the staff member):
+    <code>{{ temp_password }}</code></p>
+{% endif %}
+<h2>Add staff</h2>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit">Add</button>
+</form>
+<h2>Current staff</h2>
+<table>
+  <tr><th>Username</th><th>Role</th><th>Active</th><th></th></tr>
+  {% for m in memberships %}
+    <tr>
+      <td>{{ m.user.get_username }}</td>
+      {% if m.user == user %}
+        <td>{{ m.get_role_display }}</td><td>{{ m.is_active|yesno }}</td><td>(you)</td>
+      {% else %}
+        <td><select name="role" form="staff-{{ m.pk }}" aria-label="Role for {{ m.user.get_username }}">
+          {% for value, label in roles %}<option value="{{ value }}"{% if value == m.role %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select></td>
+        <td><input type="checkbox" name="is_active" form="staff-{{ m.pk }}" aria-label="{{ m.user.get_username }} active"{% if m.is_active %} checked{% endif %}></td>
+        <td><form method="post" action="{% url 'staff_update' m.pk %}" id="staff-{{ m.pk }}">{% csrf_token %}<button type="submit">Save</button></form></td>
+      {% endif %}
+    </tr>
+  {% endfor %}
+</table>
+{% endblock %}

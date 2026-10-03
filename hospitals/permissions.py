@@ -8,7 +8,7 @@ from .models import Membership
 
 Role = Membership.Role
 ROLE_PERMISSIONS = {
-    Role.ADMIN: {"patient.view", "patient.register"},
+    Role.ADMIN: {"patient.view", "patient.register", "staff.manage"},
     Role.RECEPTIONIST: {"patient.view", "patient.register"},
     Role.DOCTOR: {"patient.view"},
     Role.NURSE: {"patient.view"},

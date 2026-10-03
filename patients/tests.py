@@ -79,6 +79,27 @@ class FoundationTests(TestCase):
         self.client.post(reverse("choose_hospital"), {"hospital": self.b.pk})
         self.assertEqual(self.client.get(reverse("patient_detail", args=[self.b_patient.pk])).status_code, 200)
 
+    def test_possible_duplicate_warns_until_confirmed(self):
+        Patient.objects.create(hospital=self.a, mrn="A-000009", full_name="Ali Khan", sex="M", cnic="12345-1234567-1")
+        self.client.force_login(self.reception)
+        data = {"full_name": "A. Khan", "sex": "M", "cnic": "12345-1234567-1"}
+        response = self.client.post(reverse("patient_register"), data)
+        self.assertContains(response, "Possible existing record")
+        self.assertContains(response, "A-000009")
+        self.assertEqual(Patient.objects.filter(hospital=self.a).count(), 1)
+        self.client.post(reverse("patient_register"), {**data, "confirm_new": "1"})
+        self.assertEqual(Patient.objects.filter(hospital=self.a).count(), 2)
+
+    def test_name_and_dob_match_but_other_hospital_does_not(self):
+        Patient.objects.create(hospital=self.a, mrn="A-000009", full_name="Ali Khan", sex="M", date_of_birth="1990-01-02")
+        Patient.objects.filter(pk=self.b_patient.pk).update(phone="03001234567")
+        self.client.force_login(self.reception)
+        dup = {"full_name": "ali khan ", "sex": "M", "date_of_birth": "1990-01-02"}
+        self.assertContains(self.client.post(reverse("patient_register"), dup), "A-000009")
+        response = self.client.post(reverse("patient_register"), {"full_name": "Zed", "sex": "M", "phone": "03001234567"})
+        self.assertEqual(response.status_code, 302)
+        self.assertNotContains(self.client.get(response.url), "B-000001")
+
     def test_deactivated_membership_loses_access_immediately(self):
         self.client.force_login(self.reception)
         self.assertEqual(self.client.get(reverse("patient_list")).status_code, 200)

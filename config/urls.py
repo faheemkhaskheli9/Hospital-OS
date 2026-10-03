@@ -6,6 +6,8 @@ from hospitals import views as hospital_views
 urlpatterns = [
     path("", hospital_views.home, name="home"),
     path("hospital/choose/", hospital_views.choose_hospital, name="choose_hospital"),
+    path("staff/", hospital_views.staff_list, name="staff_list"),
+    path("staff/<int:pk>/", hospital_views.staff_update, name="staff_update"),
     path("patients/", include("patients.urls")),
     path("accounts/", include("django.contrib.auth.urls")),
     path("admin/", admin.site.urls),

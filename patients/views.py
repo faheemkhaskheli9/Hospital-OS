@@ -24,10 +24,29 @@ def patient_list(request):
     })
 
 
+def possible_duplicates(hospital, data):
+    """Patients in this hospital sharing name + DOB, phone, or CNIC with `data`."""
+    # ponytail: exact match on stored values; normalise phone/name spelling if real duplicates slip past
+    match = Q()
+    if data.get("date_of_birth"):
+        match |= Q(full_name__iexact=data["full_name"].strip(), date_of_birth=data["date_of_birth"])
+    if data.get("phone"):
+        match |= Q(phone=data["phone"])
+    if data.get("cnic"):
+        match |= Q(cnic=data["cnic"])
+    if not match:
+        return []
+    return list(Patient.objects.filter(hospital=hospital).filter(match)[:10])
+
+
 @require_perm("patient.register")
 def patient_register(request):
     form = PatientForm(request.POST or None)
+    duplicates = []
     if request.method == "POST" and form.is_valid():
+        if not request.POST.get("confirm_new"):
+            duplicates = possible_duplicates(request.hospital, form.cleaned_data)
+    if form.is_bound and form.is_valid() and not duplicates:
         with transaction.atomic():
             patient = form.save(commit=False)
             patient.hospital = request.hospital
@@ -36,7 +55,7 @@ def patient_register(request):
             patient.save()
             AuditEvent.record(request, "patient.register", patient)
         return redirect("patient_detail", pk=patient.pk)
-    return render(request, "patients/form.html", {"form": form})
+    return render(request, "patients/form.html", {"form": form, "duplicates": duplicates})
 
 
 @require_perm("patient.view")

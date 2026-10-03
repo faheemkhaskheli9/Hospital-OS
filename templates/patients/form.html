@@ -4,6 +4,22 @@
 <h1>Register patient</h1>
 <form method="post">
   {% csrf_token %}
+  {% if duplicates %}
+    <div role="alert">
+      <p><strong>Possible existing record.</strong> These patients share a name and date of birth, phone or CNIC:</p>
+      <table>
+        <tr><th>MRN</th><th>Name</th><th>DOB</th><th>Phone</th><th>CNIC</th></tr>
+        {% for p in duplicates %}
+          <tr>
+            <td><a href="{% url 'patient_detail' p.pk %}">{{ p.mrn }}</a></td>
+            <td>{{ p.full_name }}</td><td>{{ p.date_of_birth|default:"" }}</td>
+            <td>{{ p.phone }}</td><td>{{ p.cnic }}</td>
+          </tr>
+        {% endfor %}
+      </table>
+      <p><label><input type="checkbox" name="confirm_new" value="1"> None of these is this patient, register a new record</label></p>
+    </div>
+  {% endif %}
   {{ form.as_p }}
   <button type="submit">Register</button>
   <a href="{% url 'patient_list' %}">Cancel</a>
