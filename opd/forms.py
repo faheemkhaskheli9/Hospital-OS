@@ -1,8 +1,41 @@
 from django import forms
+from django.utils import timezone
 
 from hospitals.models import Membership
 
-from .models import Department, DoctorSchedule
+from .models import Department, DoctorSchedule, Visit
+
+
+class VisitForm(forms.ModelForm):
+    class Meta:
+        model = Visit
+        fields = ["schedule", "date", "kind"]
+        widgets = {"date": forms.DateInput(attrs={"type": "date"})}
+        labels = {"schedule": "Sitting"}
+
+    def __init__(self, *args, hospital, patient, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.patient = patient
+        self.fields["schedule"].queryset = DoctorSchedule.objects.select_related("doctor__user", "department").filter(
+            hospital=hospital, doctor__is_active=True, department__is_active=True,
+        ).order_by("weekday", "start_time")
+        self.fields["date"].initial = timezone.localdate()
+
+    def clean(self):
+        data = super().clean()
+        schedule, date, kind = data.get("schedule"), data.get("date"), data.get("kind")
+        if not (schedule and date and kind):
+            return data
+        today = timezone.localdate()
+        if date < today:
+            raise forms.ValidationError("That date has passed.")
+        if kind == Visit.Kind.WALK_IN and date != today:
+            raise forms.ValidationError("A walk-in is for today; book an appointment for a later date.")
+        if date.weekday() != schedule.weekday:
+            raise forms.ValidationError(f"This sitting is on {schedule.get_weekday_display()}s; {date:%d %b %Y} is a {date:%A}.")
+        if Visit.objects.filter(patient=self.patient, schedule=schedule, date=date, status=Visit.Status.WAITING).exists():
+            raise forms.ValidationError("This patient is already in that sitting's queue.")
+        return data
 
 
 class DepartmentForm(forms.ModelForm):

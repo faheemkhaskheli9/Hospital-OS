@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 from hospitals.models import Hospital, Membership
@@ -42,3 +43,40 @@ class DoctorSchedule(models.Model):
 
     def __str__(self):
         return f"{self.doctor.user} · {self.department} · {self.get_weekday_display()} {self.start_time:%H:%M}-{self.end_time:%H:%M}"
+
+    @property
+    def capacity(self):
+        """Appointment slots in one sitting."""
+        minutes = (self.end_time.hour * 60 + self.end_time.minute) - (self.start_time.hour * 60 + self.start_time.minute)
+        return minutes // self.slot_minutes
+
+
+class Visit(models.Model):
+    """A patient's place in one sitting's queue on one date. Booked ahead (appointment) or at the
+    counter on the day (walk-in); both draw from the same token sequence, so token order is queue order."""
+
+    class Kind(models.TextChoices):
+        APPOINTMENT = "appointment", "Appointment"
+        WALK_IN = "walk_in", "Walk-in"
+
+    class Status(models.TextChoices):
+        WAITING = "waiting", "Waiting"
+        SEEN = "seen", "Seen"
+        CANCELLED = "cancelled", "Cancelled"
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="visits")
+    patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="visits")
+    schedule = models.ForeignKey(DoctorSchedule, on_delete=models.PROTECT, related_name="visits")
+    date = models.DateField()
+    token = models.PositiveIntegerField(editable=False)
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.WAITING)
+    booked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    booked_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date", "schedule__start_time", "token"]
+        constraints = [models.UniqueConstraint(fields=["schedule", "date", "token"], name="unique_token_per_sitting_date")]
+
+    def __str__(self):
+        return f"Token {self.token} · {self.date}"

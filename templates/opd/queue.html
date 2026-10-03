@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}OPD queue{% endblock %}
+{% block content %}
+<h1>OPD queue · {{ today|date:"D d M Y" }}</h1>
+<table>
+  <tr><th>Sitting</th><th>Token</th><th>Patient</th><th>Kind</th><th>Status</th><th></th></tr>
+  {% for v in visits %}
+    <tr>
+      <td>{{ v.schedule.start_time|time:"H:i" }}–{{ v.schedule.end_time|time:"H:i" }} · {{ v.schedule.department }} · {{ v.schedule.doctor.user.get_full_name|default:v.schedule.doctor.user.get_username }}</td>
+      <td><strong>{{ v.token }}</strong></td>
+      <td><a href="{% url 'patient_detail' v.patient.pk %}">{{ v.patient.mrn }}</a> {{ v.patient.full_name }}</td>
+      <td>{{ v.get_kind_display }}</td>
+      <td>{{ v.get_status_display }}</td>
+      <td>{% if v.status == "waiting" %}
+        <form method="post" action="{% url 'visit_status' v.pk %}" style="display:inline">{% csrf_token %}<button name="status" value="seen">Seen</button> <button name="status" value="cancelled">Cancel</button></form>
+      {% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">No visits today.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

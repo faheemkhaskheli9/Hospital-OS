@@ -8,10 +8,10 @@ from .models import Membership
 
 Role = Membership.Role
 ROLE_PERMISSIONS = {
-    Role.ADMIN: {"patient.view", "patient.register", "staff.manage", "opd.setup"},
-    Role.RECEPTIONIST: {"patient.view", "patient.register"},
-    Role.DOCTOR: {"patient.view"},
-    Role.NURSE: {"patient.view"},
+    Role.ADMIN: {"patient.view", "patient.register", "staff.manage", "opd.setup", "opd.book", "opd.queue"},
+    Role.RECEPTIONIST: {"patient.view", "patient.register", "opd.book", "opd.queue"},
+    Role.DOCTOR: {"patient.view", "opd.queue"},
+    Role.NURSE: {"patient.view", "opd.queue"},
     Role.LAB_TECH: {"patient.view"},
     Role.PHARMACIST: {"patient.view"},
     Role.BILLING: {"patient.view"},

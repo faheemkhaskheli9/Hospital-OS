@@ -16,6 +16,9 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 - An append-only audit log of patient registrations **and** views.
 - Hospital admins manage staff (`/staff/`) and set up OPD departments and weekly
   doctor schedules (`/opd/setup/`).
+- Reception books appointments or issues walk-in tokens from the patient page;
+  `/opd/queue/` shows today's queue (doctors see their own sittings) and marks
+  visits seen or cancelled.
 
 ## Run locally
 ```bash

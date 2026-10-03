@@ -10,5 +10,20 @@
   <tr><th>Address</th><td>{{ patient.address|default:"—"|linebreaksbr }}</td></tr>
   <tr><th>Registered</th><td>{{ patient.registered_at }} by {{ patient.registered_by|default:"—" }}</td></tr>
 </table>
+
+<h2>OPD visits</h2>
+{% if can_book %}<p><a href="{% url 'visit_book' patient.pk %}">Book appointment / walk-in token</a></p>{% endif %}
+<table>
+  <tr><th>Date</th><th>Token</th><th>Sitting</th><th>Kind</th><th>Status</th></tr>
+  {% for v in visits %}
+    <tr>
+      <td>{{ v.date }}</td><td>{{ v.token }}</td>
+      <td>{{ v.schedule.start_time|time:"H:i" }}–{{ v.schedule.end_time|time:"H:i" }} · {{ v.schedule.department }} · {{ v.schedule.doctor.user.get_full_name|default:v.schedule.doctor.user.get_username }}</td>
+      <td>{{ v.get_kind_display }}</td><td>{{ v.get_status_display }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5">No OPD visits.</td></tr>
+  {% endfor %}
+</table>
 <p><a href="{% url 'patient_list' %}">Back to patients</a></p>
 {% endblock %}

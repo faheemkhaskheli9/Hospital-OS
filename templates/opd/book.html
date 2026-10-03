@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Book OPD visit{% endblock %}
+{% block content %}
+<h1>OPD visit for {{ patient.full_name }} <small>{{ patient.mrn }}</small></h1>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit">Issue token</button>
+</form>
+<p><a href="{% url 'patient_detail' patient.pk %}">Back to patient</a></p>
+{% endblock %}

@@ -62,4 +62,8 @@ def patient_register(request):
 def patient_detail(request, pk):
     patient = get_object_or_404(Patient, pk=pk, hospital=request.hospital)
     AuditEvent.record(request, "patient.view", patient)
-    return render(request, "patients/detail.html", {"patient": patient})
+    return render(request, "patients/detail.html", {
+        "patient": patient,
+        "visits": patient.visits.select_related("schedule__doctor__user", "schedule__department").order_by("-date", "-token"),
+        "can_book": has_perm(request.membership, "opd.book"),
+    })

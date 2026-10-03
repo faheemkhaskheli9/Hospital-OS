@@ -36,7 +36,18 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - `opd.department.add`, `opd.department.update`, `opd.schedule.add`, `opd.schedule.delete` write an `AuditEvent`
   - Tests (`opd/tests.py`, 5): admin-only + tenant-scoped page, duplicate department rule, overlap/time validation, foreign/non-doctor/inactive choices rejected, toggle/delete tenant-scoped + audited
   - Not covered yet: no date-specific exceptions (leave, holidays), no editing a sitting (delete and re-add), schedules are not yet visible to receptionists/doctors — the appointments task will read them; deactivating a doctor's membership leaves their sittings in place
-- [ ] Appointments and walk-in queue tokens
+- [x] **Appointments and walk-in queue tokens** (branch `feat/m1-foundation`, 2026-10-03)
+  - `opd.Visit`: hospital, patient, sitting (`DoctorSchedule`), date, token, kind (appointment / walk-in), status (waiting / seen / cancelled), booked by/at; DB unique `(schedule, date, token)`
+  - One token sequence per sitting per date shared by appointments and walk-ins, so token order is queue order; allocated in `visit_book` with the sitting row locked (`select_for_update`); cancelled tokens are never reused, so a printed slip never matches two patients
+  - `DoctorSchedule.capacity` = sitting length ÷ slot length caps **appointments** (cancelled ones free their slot); walk-ins are not capped
+  - Rules (`VisitForm`): date not in the past, walk-in only for today, date's weekday must match the sitting's, patient not already waiting in that sitting; sitting choices limited to the current hospital's active doctors and departments (this is where receptionists now see the schedules)
+  - New permissions: `opd.book` (admin, receptionist), `opd.queue` (admin, receptionist, doctor, nurse)
+  - `/opd/book/<patient>/` (linked from the patient page as "Book appointment / walk-in token"); patient page lists the patient's OPD visits
+  - `/opd/queue/`: today's visits by sitting and token; a doctor sees only their own sittings; header "OPD queue" link. `/opd/visits/<id>/status/` (POST) marks a waiting visit seen or cancelled — 400 once closed, 403 for another doctor's visit, 404 across hospitals
+  - A sitting with visits can no longer be removed from OPD setup (400) — it would orphan the queue history
+  - `opd.visit.add`, `opd.visit.seen`, `opd.visit.cancelled` write an `AuditEvent`
+  - Tests (`opd/tests.py`, +5): token sequence + capacity + duplicate + audit, cancelled slot freed / token not reused / closed visit locked, date rules, tenant scope + doctor-only-own + doctor cannot book, sitting with visits not removable
+  - Not covered yet: no per-slot appointment times (only sitting time + token); no "called / in consultation" state or token display screen; queue is today only (future appointments show on the patient page); no date exceptions (doctor leave) so appointments can be booked on a holiday; the token lock is untested under real concurrency (SQLite)
 - [ ] Consultation: vitals, complaint, diagnosis, notes (append-only corrections)
 - [ ] Prescriptions
 
