@@ -3,7 +3,13 @@ from django.utils import timezone
 
 from hospitals.models import Membership
 
-from .models import Consultation, Department, DoctorSchedule, Visit
+from .models import Consultation, Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
+
+# A blank row is skipped; at least one filled row is required.
+PrescriptionItemFormSet = forms.inlineformset_factory(
+    Prescription, PrescriptionItem, fields=["medicine", "dose", "frequency", "duration_days", "instructions"],
+    extra=5, min_num=1, validate_min=True, can_delete=False,
+)
 
 
 class ConsultationForm(forms.ModelForm):

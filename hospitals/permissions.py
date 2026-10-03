@@ -10,7 +10,7 @@ Role = Membership.Role
 ROLE_PERMISSIONS = {
     Role.ADMIN: {"patient.view", "patient.register", "staff.manage", "opd.setup", "opd.book", "opd.queue"},
     Role.RECEPTIONIST: {"patient.view", "patient.register", "opd.book", "opd.queue"},
-    Role.DOCTOR: {"patient.view", "opd.queue", "opd.consult", "consultation.view"},
+    Role.DOCTOR: {"patient.view", "opd.queue", "opd.consult", "opd.prescribe", "consultation.view"},
     Role.NURSE: {"patient.view", "opd.queue", "consultation.view"},
     Role.LAB_TECH: {"patient.view"},
     Role.PHARMACIST: {"patient.view"},

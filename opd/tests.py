@@ -8,7 +8,7 @@ from django.utils import timezone
 from hospitals.models import AuditEvent, Hospital, Membership
 from patients.models import Patient
 
-from .models import Consultation, Department, DoctorSchedule, Visit
+from .models import Consultation, Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
 
 User = get_user_model()
 Role = Membership.Role
@@ -252,3 +252,89 @@ class ConsultationTests(TestCase):
         self.client.force_login(b_doc.user)
         self.assertEqual(self.client.get(reverse("consultation", args=[v.pk])).status_code, 404)
         self.assertFalse(Consultation.objects.exists())
+
+
+class PrescriptionTests(TestCase):
+    setUp = VisitTests.setUp
+    member = VisitTests.member
+    visit = ConsultationTests.visit
+
+    def consulted(self, **kw):
+        v = self.visit(**kw)
+        Consultation.objects.create(hospital=v.hospital, visit=v, complaint="Fever")
+        return v
+
+    def prescribe(self, visit, rows=({"medicine": "Paracetamol", "dose": "500 mg", "frequency": "TDS", "duration_days": 3},)):
+        data = {"items-TOTAL_FORMS": 5, "items-INITIAL_FORMS": 0, "items-MIN_NUM_FORMS": 1, "items-MAX_NUM_FORMS": 1000}
+        for i, row in enumerate(rows):
+            data.update({f"items-{i}-{k}": val for k, val in row.items()})
+        return self.client.post(reverse("prescribe", args=[visit.pk]), data)
+
+    def test_write_print_and_cancel(self):
+        v = self.consulted()
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.get(reverse("consultation", args=[v.pk])), "Write prescription")
+        rows = ({"medicine": "Paracetamol", "dose": "500 mg", "frequency": "TDS", "duration_days": 3, "instructions": "after meals"},
+                {"medicine": "ORS", "dose": "1 sachet", "frequency": "SOS", "duration_days": 2})
+        self.assertRedirects(self.prescribe(v, rows), reverse("consultation", args=[v.pk]))
+        rx = Prescription.objects.get()
+        self.assertEqual([i.medicine for i in rx.items.all()], ["Paracetamol", "ORS"])
+        self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.add", object_id=str(rx.pk)).exists())
+        page = self.client.get(reverse("prescription_print", args=[rx.pk]))
+        self.assertContains(page, "Three times daily")
+        self.assertContains(page, "after meals")
+        self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.view", object_id=str(rx.pk)).exists())
+        # cancelling needs a reason and happens once
+        self.assertEqual(self.client.post(reverse("prescription_cancel", args=[rx.pk]), {"reason": " "}).status_code, 400)
+        self.client.post(reverse("prescription_cancel", args=[rx.pk]), {"reason": "Wrong dose"})
+        self.assertEqual(self.client.post(reverse("prescription_cancel", args=[rx.pk]), {"reason": "again"}).status_code, 400)
+        rx.refresh_from_db()
+        self.assertEqual(rx.cancel_reason, "Wrong dose")
+        self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.cancel", object_id=str(rx.pk)).exists())
+        self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])), "Do not dispense")
+
+    def test_validation(self):
+        v = self.consulted()
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.prescribe(v, rows=()), "Please submit at least 1 form")
+        self.assertContains(self.prescribe(v, rows=({"medicine": "Amoxicillin", "frequency": "XX", "duration_days": 0},)), "This field is required")
+        self.assertFalse(Prescription.objects.exists())
+        # needs a consultation first; not on a cancelled visit
+        self.assertEqual(self.prescribe(self.visit(patient=self.p2)).status_code, 400)
+        self.assertEqual(self.prescribe(self.consulted(patient=self.p3, status="cancelled")).status_code, 400)
+        self.assertFalse(Prescription.objects.exists())
+
+    def test_frozen_at_model_level(self):
+        rx = Prescription.objects.create(hospital=self.a, visit=self.consulted())
+        item = PrescriptionItem.objects.create(prescription=rx, medicine="X", dose="1", frequency="OD", duration_days=1)
+        with self.assertRaises(ValueError):
+            rx.save()
+        with self.assertRaises(ValueError):
+            rx.save(update_fields=["visit"])
+        with self.assertRaises(ValueError):
+            rx.delete()
+        with self.assertRaises(ValueError):
+            item.save()
+        with self.assertRaises(ValueError):
+            item.delete()
+        rx.cancel_reason = "ok"
+        rx.save(update_fields=["cancel_reason"])  # the cancellation fields are the one allowed change
+
+    def test_roles_and_tenant_scope(self):
+        v, other = self.consulted(), self.consulted(patient=self.p2, schedule=self.s2)
+        self.client.force_login(self.doc.user)
+        self.assertEqual(self.prescribe(other).status_code, 403)  # another doctor's visit
+        self.prescribe(v)
+        rx = Prescription.objects.get()
+        nurse = self.member("nurse", self.a, Role.NURSE)
+        self.client.force_login(nurse.user)
+        self.assertEqual(self.client.get(reverse("prescription_print", args=[rx.pk])).status_code, 200)
+        self.assertEqual(self.prescribe(v).status_code, 403)
+        self.assertEqual(self.client.post(reverse("prescription_cancel", args=[rx.pk]), {"reason": "x"}).status_code, 403)
+        self.client.force_login(self.rec.user)
+        self.assertEqual(self.client.get(reverse("prescription_print", args=[rx.pk])).status_code, 403)
+        b_doc = self.member("drB", self.b, Role.DOCTOR)
+        self.client.force_login(b_doc.user)
+        self.assertEqual(self.client.get(reverse("prescription_print", args=[rx.pk])).status_code, 404)
+        self.assertEqual(self.client.post(reverse("prescription_cancel", args=[rx.pk]), {"reason": "x"}).status_code, 404)
+        self.assertEqual(Prescription.objects.count(), 1)

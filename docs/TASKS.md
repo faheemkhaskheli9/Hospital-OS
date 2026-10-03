@@ -57,7 +57,15 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - First entry on a waiting visit marks it seen. `opd.consultation.add`, `opd.consultation.correct`, `opd.consultation.view` (object = the visit) and `opd.visit.seen` write an `AuditEvent` (no clinical content in the event)
   - Tests (`opd/tests.py`, +4): first entry → seen + audit, correction needs reason and keeps the original, view audited; stale form refused twice + SpO₂ > 100 rejected; model-level save/delete raise; roles (other doctor read-only, nurse read-only, receptionist 403, cancelled 400, foreign hospital 404)
   - Not covered yet: no ICD-10 coding (diagnosis is free text); nurses cannot record vitals on their own (vitals belong to the doctor's entry); no BMI or abnormal-value flags; consultation is not printable; queryset `.update()`/`.delete()` bypass the append-only guard (same as `AuditEvent`, closed by the planned DB-level controls)
-- [ ] Prescriptions
+- [x] **Prescriptions** (branch `feat/m1-foundation`, 2026-10-03)
+  - `opd.Prescription` (hospital, visit, written by/at, cancelled by/at + reason) with `opd.PrescriptionItem` rows: medicine (free text), dose, frequency (OD / BD / TDS / QID / HS / SOS / STAT), days (1–365), instructions
+  - Never edited: item `save()` on an existing row and `delete()` raise; the prescription itself only accepts `save(update_fields=…)` limited to the cancellation fields, and cannot be deleted. A wrong prescription is cancelled with a reason and a new one written, so what the patient may already hold stays on record
+  - New permission `opd.prescribe` (doctor). Only the doctor of the visit's sitting writes or cancels; the visit needs at least one consultation entry and must not be cancelled (400). Reading/printing uses `consultation.view` (doctor, nurse); receptionist 403, another hospital 404
+  - `/opd/visits/<id>/prescribe/`: inline formset, 5 rows, blank rows skipped, at least one required. Consultation page lists prescriptions (cancelled ones greyed with reason), "Write prescription" link and a cancel-with-reason form for the writing doctor
+  - `/opd/prescriptions/<id>/`: printable slip (hospital, patient, MRN, doctor, department, Rx number, items; browser print); a cancelled one shows "CANCELLED … Do not dispense"
+  - `opd.prescription.add`, `opd.prescription.cancel`, `opd.prescription.view` write an `AuditEvent`
+  - Tests (`opd/tests.py`, +4): write + print + cancel (reason required, once only, audited); validation (no rows, missing dose, bad frequency, no consultation, cancelled visit); model-level freeze; roles and tenant scope
+  - Not covered yet: medicine is free text — link to the pharmacy catalogue in M5 (no drug-interaction or allergy checks, no quantity to dispense); no "repeat last prescription"; the slip has no doctor signature/registration number field; pharmacists cannot see prescriptions until the dispensing task
 
 ## Milestone 3 — IPD
 - [ ] Wards, rooms, beds; bed board

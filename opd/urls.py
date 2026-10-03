@@ -10,4 +10,7 @@ urlpatterns = [
     path("queue/", views.queue, name="opd_queue"),
     path("visits/<int:pk>/status/", views.visit_status, name="visit_status"),
     path("visits/<int:pk>/consultation/", views.consultation, name="consultation"),
+    path("visits/<int:pk>/prescribe/", views.prescribe, name="prescribe"),
+    path("prescriptions/<int:pk>/", views.prescription_print, name="prescription_print"),
+    path("prescriptions/<int:pk>/cancel/", views.prescription_cancel, name="prescription_cancel"),
 ]

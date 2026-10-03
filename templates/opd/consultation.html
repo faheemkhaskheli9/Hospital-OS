@@ -29,4 +29,21 @@
 {% empty %}
   <p>Nothing recorded yet.</p>
 {% endfor %}
+
+<h2>Prescriptions</h2>
+{% if can_prescribe %}<p><a href="{% url 'prescribe' visit.pk %}">Write prescription</a></p>{% endif %}
+{% for p in prescriptions %}
+  <section style="border:1px solid #ddd; padding:8px 12px; margin:12px 0;{% if p.cancelled_at %} color:#666;{% endif %}">
+    <p><strong>Rx #{{ p.pk }}</strong> · {{ p.written_at }} by {{ p.written_by|default:"—" }} · <a href="{% url 'prescription_print' p.pk %}">Print</a>
+      {% if p.cancelled_at %}· <strong>Cancelled</strong> {{ p.cancelled_at }} by {{ p.cancelled_by|default:"—" }}: <em>{{ p.cancel_reason }}</em>{% endif %}</p>
+    <ul>{% for i in p.items.all %}<li>{{ i.medicine }} {{ i.dose }} · {{ i.get_frequency_display }} · {{ i.duration_days }} days{% if i.instructions %} · {{ i.instructions }}{% endif %}</li>{% endfor %}</ul>
+    {% if can_prescribe and not p.cancelled_at %}
+      <form method="post" action="{% url 'prescription_cancel' p.pk %}">{% csrf_token %}
+        <input name="reason" maxlength="200" required placeholder="Reason for cancelling"> <button>Cancel prescription</button>
+      </form>
+    {% endif %}
+  </section>
+{% empty %}
+  <p>No prescriptions.</p>
+{% endfor %}
 {% endblock %}

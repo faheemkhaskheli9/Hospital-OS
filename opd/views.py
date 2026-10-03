@@ -11,8 +11,8 @@ from hospitals.models import AuditEvent, Membership
 from hospitals.permissions import has_perm, require_perm
 from patients.models import Patient
 
-from .forms import ConsultationForm, DepartmentForm, ScheduleForm, VisitForm
-from .models import Department, DoctorSchedule, Visit
+from .forms import ConsultationForm, DepartmentForm, PrescriptionItemFormSet, ScheduleForm, VisitForm
+from .models import Department, DoctorSchedule, Prescription, Visit
 
 
 @require_perm("opd.book")
@@ -107,7 +107,63 @@ def consultation(request, pk):
         if can_write and visit.status != Visit.Status.CANCELLED:
             initial = model_to_dict(latest, fields=ConsultationForm._meta.fields) if latest else {}
             form = ConsultationForm(initial={**initial, "correction_reason": "", "based_on": latest.pk if latest else None})
-    return render(request, "opd/consultation.html", {"visit": visit, "entries": entries[::-1], "form": form})
+    return render(request, "opd/consultation.html", {
+        "visit": visit, "entries": entries[::-1], "form": form,
+        "prescriptions": visit.prescriptions.prefetch_related("items").select_related("written_by", "cancelled_by"),
+        "can_prescribe": can_write and has_perm(request.membership, "opd.prescribe") and bool(entries) and visit.status != Visit.Status.CANCELLED,
+    })
+
+
+def _own_visit(request, visit):
+    """Only the doctor of the visit's sitting prescribes or cancels for it."""
+    if visit.schedule.doctor_id != request.membership.pk:
+        raise PermissionDenied
+
+
+@require_perm("opd.prescribe")
+@require_http_methods(["GET", "POST"])
+def prescribe(request, pk):
+    """Write a prescription for a visit that already has a consultation entry."""
+    visit = get_object_or_404(Visit.objects.select_related("patient", "schedule"), pk=pk, hospital=request.hospital)
+    _own_visit(request, visit)
+    if visit.status == Visit.Status.CANCELLED:
+        return HttpResponseBadRequest("This visit was cancelled.")
+    if not visit.consultations.exists():
+        return HttpResponseBadRequest("Record the consultation before prescribing.")
+    formset = PrescriptionItemFormSet(request.POST or None)
+    if formset.is_bound and formset.is_valid():
+        with transaction.atomic():
+            prescription = Prescription.objects.create(hospital=request.hospital, visit=visit, written_by=request.user)
+            formset.instance = prescription
+            formset.save()
+            AuditEvent.record(request, "opd.prescription.add", prescription)
+        return redirect("consultation", visit.pk)
+    return render(request, "opd/prescribe.html", {"visit": visit, "formset": formset})
+
+
+@require_perm("opd.prescribe")
+@require_POST
+def prescription_cancel(request, pk):
+    prescription = get_object_or_404(Prescription.objects.select_related("visit__schedule"), pk=pk, hospital=request.hospital)
+    _own_visit(request, prescription.visit)
+    reason = request.POST.get("reason", "").strip()[:200]
+    if prescription.cancelled_at or not reason:
+        return HttpResponseBadRequest("Only an active prescription can be cancelled, and a reason is required.")
+    prescription.cancelled_by, prescription.cancelled_at, prescription.cancel_reason = request.user, timezone.now(), reason
+    prescription.save(update_fields=["cancelled_by", "cancelled_at", "cancel_reason"])
+    AuditEvent.record(request, "opd.prescription.cancel", prescription)
+    return redirect("consultation", prescription.visit_id)
+
+
+@require_perm("consultation.view")
+def prescription_print(request, pk):
+    """Printable prescription slip (the browser's print does the rest)."""
+    prescription = get_object_or_404(
+        Prescription.objects.select_related("visit__patient", "visit__schedule__doctor__user", "visit__schedule__department", "written_by"),
+        pk=pk, hospital=request.hospital,
+    )
+    AuditEvent.record(request, "opd.prescription.view", prescription)
+    return render(request, "opd/prescription_print.html", {"p": prescription, "visit": prescription.visit})
 
 
 @require_perm("opd.setup")

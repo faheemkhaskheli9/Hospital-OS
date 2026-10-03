@@ -117,3 +117,61 @@ class Consultation(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValueError("Consultation entries are append-only; add a correction instead.")
+
+
+class Prescription(models.Model):
+    """Medicines ordered at one visit. Never edited: a wrong prescription is cancelled (with a reason)
+    and a new one written, so what the patient may already hold or have bought stays on record."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="prescriptions")
+    visit = models.ForeignKey(Visit, on_delete=models.PROTECT, related_name="prescriptions")
+    written_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    written_at = models.DateTimeField(auto_now_add=True)
+    cancelled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=200, blank=True)
+
+    CANCEL_FIELDS = {"cancelled_by", "cancelled_at", "cancel_reason"}
+
+    class Meta:
+        ordering = ["pk"]
+
+    def save(self, *args, **kwargs):
+        # The only change allowed after writing is the one-time cancellation.
+        fields = set(kwargs.get("update_fields") or ())
+        if self.pk is not None and not (fields and fields <= self.CANCEL_FIELDS):
+            raise ValueError("Prescriptions cannot be edited; cancel it and write a new one.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Prescriptions cannot be deleted; cancel it instead.")
+
+
+class PrescriptionItem(models.Model):
+    class Frequency(models.TextChoices):
+        OD = "OD", "Once daily (OD)"
+        BD = "BD", "Twice daily (BD)"
+        TDS = "TDS", "Three times daily (TDS)"
+        QID = "QID", "Four times daily (QID)"
+        HS = "HS", "At bedtime (HS)"
+        SOS = "SOS", "When needed (SOS)"
+        STAT = "STAT", "Once, now (STAT)"
+
+    prescription = models.ForeignKey(Prescription, on_delete=models.PROTECT, related_name="items")
+    # ponytail: free-text medicine until the pharmacy catalogue (M5) exists; link it to a catalogue row then
+    medicine = models.CharField(max_length=150)
+    dose = models.CharField(max_length=60, help_text="e.g. 500 mg, 1 tab, 5 ml")
+    frequency = models.CharField(max_length=4, choices=Frequency.choices)
+    duration_days = models.PositiveSmallIntegerField("Days", validators=[MinValueValidator(1), MaxValueValidator(365)])
+    instructions = models.CharField(max_length=200, blank=True, help_text="e.g. after meals")
+
+    class Meta:
+        ordering = ["pk"]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError("Prescription items cannot be edited.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Prescription items cannot be deleted.")

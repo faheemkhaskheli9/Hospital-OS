@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Prescribe · {{ visit.patient.mrn }}{% endblock %}
+{% block content %}
+<h1>Prescription · <a href="{% url 'patient_detail' visit.patient.pk %}">{{ visit.patient.mrn }}</a> {{ visit.patient.full_name }}</h1>
+<p>{{ visit.date|date:"D d M Y" }} · token {{ visit.token }}. Fill one row per medicine; blank rows are skipped. A saved prescription cannot be edited, only cancelled.</p>
+<form method="post">{% csrf_token %}
+  {{ formset.management_form }}
+  {{ formset.non_form_errors }}
+  <table>
+    <tr><th>Medicine</th><th>Dose</th><th>Frequency</th><th>Days</th><th>Instructions</th></tr>
+    {% for f in formset %}
+      {% for field in f.hidden_fields %}{{ field }}{% endfor %}
+      <tr>
+        <td>{{ f.medicine }} {{ f.medicine.errors }}</td>
+        <td>{{ f.dose }} {{ f.dose.errors }}</td>
+        <td>{{ f.frequency }} {{ f.frequency.errors }}</td>
+        <td>{{ f.duration_days }} {{ f.duration_days.errors }}</td>
+        <td>{{ f.instructions }} {{ f.instructions.errors }}</td>
+      </tr>
+    {% endfor %}
+  </table>
+  <button>Save prescription</button>
+  <a href="{% url 'consultation' visit.pk %}">Back</a>
+</form>
+{% endblock %}
