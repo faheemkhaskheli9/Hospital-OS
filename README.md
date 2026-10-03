@@ -12,7 +12,10 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 - The working hospital is bound to the session and validated on every request;
   another hospital's records return 404.
 - Patient registration with a per-hospital MRN (`A-000001`), search, and detail view.
+- Duplicate-patient warning (name + DOB, phone or CNIC) before a new record is saved.
 - An append-only audit log of patient registrations **and** views.
+- Hospital admins manage staff (`/staff/`) and set up OPD departments and weekly
+  doctor schedules (`/opd/setup/`).
 
 ## Run locally
 ```bash

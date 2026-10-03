@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}OPD setup{% endblock %}
+{% block content %}
+<h1>OPD setup</h1>
+
+<h2>Departments</h2>
+<form method="post">
+  {% csrf_token %}
+  {{ dept_form.as_p }}
+  <button type="submit" name="form" value="department">Add department</button>
+</form>
+<table>
+  <tr><th>Name</th><th>Active</th><th></th></tr>
+  {% for d in departments %}
+    <tr>
+      <td>{{ d.name }}</td><td>{{ d.is_active|yesno }}</td>
+      <td><form method="post" action="{% url 'department_toggle' d.pk %}">{% csrf_token %}<button type="submit">{% if d.is_active %}Deactivate{% else %}Reactivate{% endif %}</button></form></td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="3">No departments yet.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Doctor schedules</h2>
+<form method="post">
+  {% csrf_token %}
+  {{ schedule_form.as_p }}
+  <button type="submit" name="form" value="schedule">Add sitting</button>
+</form>
+<table>
+  <tr><th>Day</th><th>Time</th><th>Doctor</th><th>Department</th><th>Slot</th><th></th></tr>
+  {% for s in schedules %}
+    <tr>
+      <td>{{ s.get_weekday_display }}</td>
+      <td>{{ s.start_time|time:"H:i" }}–{{ s.end_time|time:"H:i" }}</td>
+      <td>{{ s.doctor.user.get_full_name|default:s.doctor.user.get_username }}{% if not s.doctor.is_active %} (inactive){% endif %}</td>
+      <td>{{ s.department }}{% if not s.department.is_active %} (inactive){% endif %}</td>
+      <td>{{ s.slot_minutes }} min</td>
+      <td><form method="post" action="{% url 'schedule_delete' s.pk %}">{% csrf_token %}<button type="submit">Remove</button></form></td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">No sittings yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

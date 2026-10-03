@@ -20,6 +20,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "hospitals",
     "patients",
+    "opd",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

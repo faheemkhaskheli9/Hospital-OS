@@ -27,7 +27,15 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Not covered yet: exact match only (phone formats like `0300-1234567` vs `03001234567` and name spelling variants slip past); showing matches is not audited (same as list/search)
 
 ## Milestone 2 — OPD
-- [ ] Departments and doctor schedules
+- [x] **Departments and doctor schedules** (branch `feat/m1-foundation`, 2026-10-03)
+  - New `opd` app: `Department` (hospital, name unique per hospital, active flag) and `DoctorSchedule` (hospital, doctor = the doctor's `Membership`, department, weekday 0=Mon…6=Sun, start/end time, slot length default 15 min; DB check `end_time > start_time`)
+  - New permission `opd.setup` (admin only); `/opd/setup/` lists and adds departments and weekly sittings on one page (submit button `form=department|schedule` picks the form); header shows "OPD setup" to admins
+  - Doctor and department choices are limited to the current hospital's active doctors / active departments, so another hospital's id (or a nurse's membership) is "not a valid choice"
+  - Rejected: duplicate department name (case-insensitive, per hospital), end ≤ start, a sitting overlapping the same doctor's sitting on the same weekday (back-to-back is allowed; a doctor may sit in two departments on different hours)
+  - `/opd/departments/<id>/toggle/` deactivates/reactivates (existing sittings stay, marked "(inactive)"); `/opd/schedules/<id>/delete/` removes a sitting; both 404 across hospitals
+  - `opd.department.add`, `opd.department.update`, `opd.schedule.add`, `opd.schedule.delete` write an `AuditEvent`
+  - Tests (`opd/tests.py`, 5): admin-only + tenant-scoped page, duplicate department rule, overlap/time validation, foreign/non-doctor/inactive choices rejected, toggle/delete tenant-scoped + audited
+  - Not covered yet: no date-specific exceptions (leave, holidays), no editing a sitting (delete and re-add), schedules are not yet visible to receptionists/doctors — the appointments task will read them; deactivating a doctor's membership leaves their sittings in place
 - [ ] Appointments and walk-in queue tokens
 - [ ] Consultation: vitals, complaint, diagnosis, notes (append-only corrections)
 - [ ] Prescriptions

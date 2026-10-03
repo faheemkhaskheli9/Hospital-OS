@@ -19,7 +19,7 @@
     {% if user.is_authenticated %}
       <span>
         {{ user.get_username }}{% if request.membership %} ({{ request.membership.get_role_display }}){% endif %}
-        {% if request.membership.role == "admin" %}· <a href="{% url 'staff_list' %}">Staff</a>{% endif %}
+        {% if request.membership.role == "admin" %}· <a href="{% url 'staff_list' %}">Staff</a> · <a href="{% url 'opd_setup' %}">OPD setup</a>{% endif %}
         · <a href="{% url 'choose_hospital' %}">Switch hospital</a>
         <form method="post" action="{% url 'logout' %}" style="display:inline">{% csrf_token %}<button>Log out</button></form>
       </span>
