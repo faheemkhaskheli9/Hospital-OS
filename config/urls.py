@@ -10,6 +10,7 @@ urlpatterns = [
     path("staff/<int:pk>/", hospital_views.staff_update, name="staff_update"),
     path("patients/", include("patients.urls")),
     path("opd/", include("opd.urls")),
+    path("ipd/", include("ipd.urls")),
     path("accounts/", include("django.contrib.auth.urls")),
     path("admin/", admin.site.urls),
 ]

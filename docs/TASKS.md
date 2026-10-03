@@ -68,7 +68,16 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Not covered yet: medicine is free text — link to the pharmacy catalogue in M5 (no drug-interaction or allergy checks, no quantity to dispense); no "repeat last prescription"; the slip has no doctor signature/registration number field; pharmacists cannot see prescriptions until the dispensing task
 
 ## Milestone 3 — IPD
-- [ ] Wards, rooms, beds; bed board
+- [x] **Wards, rooms, beds; bed board** (branch `feat/m1-foundation`, 2026-10-03)
+  - New `ipd` app: `Ward` (hospital, name unique per hospital, active flag) → `Room` (hospital, ward, name unique per ward; a room or an open bay) → `Bed` (hospital, room, label unique per room, status available / cleaning / out of service). Every level carries the tenant `hospital` FK
+  - Beds are never deleted (admissions will point at them): a broken or retired bed is set out of service. "Occupied" is deliberately not a stored status — the admission task will derive it from the bed's open admission
+  - New permissions: `ipd.setup` (admin), `ipd.board` (admin, receptionist, doctor, nurse), `ipd.bed_status` (admin, nurse)
+  - `/ipd/setup/`: one page with three forms (ward, room, beds; submit button `form=ward|room|beds` picks the form) and a ward → rooms → beds overview. The beds form takes several labels at once (`B1, B2, B3`), all-or-nothing in one transaction; rejected: a label already in that room or repeated in the input (case-insensitive), a label over 20 characters. Duplicate ward/room names are rejected case-insensitively
+  - Room and bed choices are limited to the current hospital's **active** wards, so another hospital's id or an inactive ward is "not a valid choice". `/ipd/wards/<id>/toggle/` deactivates/reactivates (404 across hospitals); an inactive ward leaves the bed board and takes no new rooms or beds
+  - `/ipd/board/`: active wards' beds grouped by ward and room, colour per status, "N of M available" per ward. Nurses and admins get a status dropdown per bed; `/ipd/beds/<id>/status/` (POST) sets it — 400 on an unknown status, 404 across hospitals, no audit event when the status does not change. Header links "IPD setup" (admins) and "Bed board"
+  - `ipd.ward.add`, `ipd.ward.update`, `ipd.room.add`, `ipd.bed.add` (one per bed), `ipd.bed.status` write an `AuditEvent`
+  - Tests (`ipd/tests.py`, 5): setup admin-only + tenant-scoped; ward/room/bed add with duplicate rules + audit counts; foreign and inactive-ward parents rejected + toggle; board counts, tenant scope, inactive ward hidden, receptionist read-only, lab 403; bed status roles (doctor 403), invalid value 400, no-op not audited, foreign 404, GET 405. Suite: 37 tests
+  - Not covered yet: no occupancy (needs admissions — next task); no renaming/moving rooms or beds; no bed type, gender or tariff (billing M6 will need a bed/room category); deactivating a ward does not check for patients in it yet (add once admissions exist); board does not auto-refresh
 - [ ] Admission, transfer, discharge; discharge summary
 - [ ] Nursing notes and vitals charting
 

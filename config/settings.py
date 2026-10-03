@@ -21,6 +21,7 @@ INSTALLED_APPS = [
     "hospitals",
     "patients",
     "opd",
+    "ipd",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

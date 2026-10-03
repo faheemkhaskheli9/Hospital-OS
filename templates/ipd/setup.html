@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}IPD setup{% endblock %}
+{% block content %}
+<h1>IPD setup</h1>
+
+<h2>Add</h2>
+<form method="post">
+  {% csrf_token %}
+  {{ ward_form.as_p }}
+  <button type="submit" name="form" value="ward">Add ward</button>
+</form>
+<form method="post">
+  {% csrf_token %}
+  {{ room_form.as_p }}
+  <button type="submit" name="form" value="room">Add room</button>
+</form>
+<form method="post">
+  {% csrf_token %}
+  {{ beds_form.as_p }}
+  <button type="submit" name="form" value="beds">Add bed(s)</button>
+</form>
+
+<h2>Wards</h2>
+<table>
+  <tr><th>Ward</th><th>Rooms and beds</th><th>Active</th><th></th></tr>
+  {% for w in wards %}
+    <tr>
+      <td>{{ w.name }}</td>
+      <td>
+        {% for r in w.rooms.all %}
+          <div>{{ r.name }}: {% for b in r.beds.all %}{{ b.label }}{% if not forloop.last %}, {% endif %}{% empty %}no beds{% endfor %}</div>
+        {% empty %}no rooms{% endfor %}
+      </td>
+      <td>{{ w.is_active|yesno }}</td>
+      <td><form method="post" action="{% url 'ward_toggle' w.pk %}">{% csrf_token %}<button type="submit">{% if w.is_active %}Deactivate{% else %}Reactivate{% endif %}</button></form></td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">No wards yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

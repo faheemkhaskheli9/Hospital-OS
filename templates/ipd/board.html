@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Bed board{% endblock %}
+{% block content %}
+<h1>Bed board</h1>
+<style>
+  .beds { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+  .bed { border: 1px solid #ccc; border-radius: 6px; padding: 6px 10px; min-width: 120px; }
+  .bed.available { background: #e8f5e9; }
+  .bed.cleaning { background: #fff8e1; }
+  .bed.out_of_service { background: #eee; color: #666; }
+</style>
+{% for ward, info in wards.items %}
+  <h2>{{ ward.name }} <small>{{ info.available }} of {{ info.total }} available</small></h2>
+  {% for room, beds in info.rooms.items %}
+    <h3>{{ room.name }}</h3>
+    <div class="beds">
+      {% for bed in beds %}
+        <div class="bed {{ bed.status }}">
+          <strong>{{ bed.label }}</strong> · {{ bed.get_status_display }}
+          {% if can_set_status %}
+            <form method="post" action="{% url 'bed_status' bed.pk %}">
+              {% csrf_token %}
+              <select name="status" aria-label="Status of bed {{ bed.label }}">
+                {% for value, label in statuses %}<option value="{{ value }}"{% if value == bed.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+              <button type="submit">Set</button>
+            </form>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% endfor %}
+{% empty %}
+  <p>No beds set up yet.</p>
+{% endfor %}
+{% endblock %}
