@@ -3,13 +3,15 @@
 Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ ] todo
 
 ## Milestone 1 — Foundation
-- [~] **In progress — Django project scaffold + foundation** (branch `feat/m1-foundation`)
-  - Django 5.2 project `config/`, env-driven settings (SQLite dev / Postgres prod), CI on Postgres 16
-  - `hospitals` app: `Hospital` (tenant, MRN prefix + counter), `Membership` (user × hospital × role), `AuditEvent` (append-only)
-  - `CurrentHospitalMiddleware`: hospital bound from session, validated against the user's active memberships; switch view
-  - Role → permission map and `@require_perm` decorator
-  - `patients` app: `Patient` with per-hospital MRN, register / search list / detail views; detail reads are audited
-  - Tests: tenant isolation (other hospital's patient is 404), role denial, MRN sequencing, audit on read
+- [x] **Django project scaffold + foundation** (branch `feat/m1-foundation`, 2026-10-03)
+  - Django 5.2 project `config/`, env-driven settings (SQLite dev / Postgres prod), 8-hour idle session expiry, CI on Postgres 16 with `check --deploy`
+  - `hospitals` app: `Hospital` (tenant, MRN prefix + counter), `Membership` (user × hospital × role), `AuditEvent` (append-only; save-after-create and delete raise; read-only in admin)
+  - `CurrentHospitalMiddleware`: hospital bound from the session, re-validated against the user's active memberships on every request (a deactivated membership loses access at once); single-membership users are bound automatically; `/hospital/choose/` switch view rejects hospitals the user is not in (404)
+  - `hospitals/permissions.py`: role → permission map and `@require_perm` decorator (login → hospital bound → permission, else 403)
+  - `patients` app: `Patient` (name, sex, DOB, phone, CNIC with format check, address) with MRN `<prefix>-000001` allocated under a row lock; register / search (name, MRN, phone, CNIC) / detail views; registration and every detail view write an `AuditEvent`
+  - `Patient` deliberately not registered in Django admin: admin access would bypass the tenant scope and the read audit
+  - Tests (`patients/tests.py`, 8): anonymous redirect, sequential MRN, cross-hospital 404 and not listed, doctor cannot register, read audited, audit append-only, multi-hospital choose + foreign-hospital rejection, deactivation
+  - Not covered yet: the MRN lock under real concurrency (SQLite ignores `select_for_update`; CI runs on Postgres but has no concurrent test); list/search views are not audited (only detail and register)
 - [ ] PostgreSQL row-level security as the second isolation layer
 - [ ] Staff management UI for hospital admins (invite, change role, deactivate)
 - [ ] Duplicate-patient warning on registration (same name + DOB / phone / CNIC)

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Choose hospital{% endblock %}
+{% block content %}
+<h1>Choose hospital</h1>
+{% for m in memberships %}
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="hospital" value="{{ m.hospital_id }}">
+    <button type="submit">{{ m.hospital }}</button> as {{ m.get_role_display }}
+  </form>
+{% empty %}
+  <p>You are not a member of any hospital. Ask a hospital admin to add you.</p>
+{% endfor %}
+{% endblock %}

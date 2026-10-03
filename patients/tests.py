@@ -1,0 +1,86 @@
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+
+from hospitals.models import AuditEvent, Hospital, Membership
+
+from .models import Patient
+
+User = get_user_model()
+Role = Membership.Role
+
+
+class FoundationTests(TestCase):
+    def setUp(self):
+        self.a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        self.b = Hospital.objects.create(name="Beta", mrn_prefix="B")
+        self.reception = self.member("rec", self.a, Role.RECEPTIONIST)
+        self.doctor = self.member("doc", self.a, Role.DOCTOR)
+        self.b_patient = Patient.objects.create(hospital=self.b, mrn="B-000001", full_name="Bea", sex="F")
+
+    def member(self, username, hospital, role):
+        user = User.objects.create_user(username, password="pw-Long-enough-1")
+        Membership.objects.create(user=user, hospital=hospital, role=role)
+        return user
+
+    def register(self, name="Ali Khan"):
+        return self.client.post(reverse("patient_register"), {"full_name": name, "sex": "M"})
+
+    def test_anonymous_redirected_to_login(self):
+        response = self.client.get(reverse("patient_list"))
+        self.assertRedirects(response, "/accounts/login/?next=/patients/")
+
+    def test_registration_allocates_sequential_mrn_per_hospital(self):
+        self.client.force_login(self.reception)
+        self.register("One")
+        self.register("Two")
+        self.assertEqual(
+            list(Patient.objects.filter(hospital=self.a).order_by("pk").values_list("mrn", flat=True)),
+            ["A-000001", "A-000002"],
+        )
+        p = Patient.objects.get(full_name="Two")
+        self.assertEqual(p.registered_by, self.reception)
+        self.assertTrue(AuditEvent.objects.filter(action="patient.register", object_id=str(p.pk)).exists())
+
+    def test_other_hospitals_patient_is_404_and_not_listed(self):
+        self.client.force_login(self.reception)
+        self.assertEqual(self.client.get(reverse("patient_detail", args=[self.b_patient.pk])).status_code, 404)
+        self.assertNotContains(self.client.get(reverse("patient_list") + "?q=Bea"), "B-000001")
+        self.assertNotContains(self.client.get(reverse("patient_list")), "B-000001")
+        self.assertFalse(AuditEvent.objects.exists())
+
+    def test_doctor_cannot_register(self):
+        self.client.force_login(self.doctor)
+        self.assertEqual(self.register().status_code, 403)
+        self.assertFalse(Patient.objects.filter(hospital=self.a).exists())
+
+    def test_viewing_a_patient_is_audited(self):
+        self.client.force_login(self.doctor)
+        p = Patient.objects.create(hospital=self.a, mrn="A-000009", full_name="Seen", sex="M")
+        self.assertContains(self.client.get(reverse("patient_detail", args=[p.pk])), "Seen")
+        event = AuditEvent.objects.get()
+        self.assertEqual(
+            (event.hospital, event.actor, event.action, event.object_id), (self.a, self.doctor, "patient.view", str(p.pk))
+        )
+
+    def test_audit_events_are_append_only(self):
+        event = AuditEvent.objects.create(hospital=self.a, action="x", object_type="t", object_id="1")
+        with self.assertRaises(ValueError):
+            event.save()
+        with self.assertRaises(ValueError):
+            event.delete()
+
+    def test_multi_hospital_user_must_choose_and_cannot_pick_foreign_hospital(self):
+        Membership.objects.create(user=self.doctor, hospital=self.b, role=Role.NURSE)
+        outsider = Hospital.objects.create(name="Gamma", mrn_prefix="G")
+        self.client.force_login(self.doctor)
+        self.assertRedirects(self.client.get(reverse("patient_list")), reverse("choose_hospital"))
+        self.assertEqual(self.client.post(reverse("choose_hospital"), {"hospital": outsider.pk}).status_code, 404)
+        self.client.post(reverse("choose_hospital"), {"hospital": self.b.pk})
+        self.assertEqual(self.client.get(reverse("patient_detail", args=[self.b_patient.pk])).status_code, 200)
+
+    def test_deactivated_membership_loses_access_immediately(self):
+        self.client.force_login(self.reception)
+        self.assertEqual(self.client.get(reverse("patient_list")).status_code, 200)
+        Membership.objects.filter(user=self.reception).update(is_active=False)
+        self.assertRedirects(self.client.get(reverse("patient_list")), reverse("choose_hospital"))

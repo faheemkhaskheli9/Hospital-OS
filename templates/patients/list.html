@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Patients{% endblock %}
+{% block content %}
+<h1>Patients</h1>
+<form method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="Name, MRN, phone or CNIC" aria-label="Search patients">
+  <button type="submit">Search</button>
+  {% if can_register %}<a href="{% url 'patient_register' %}">Register patient</a>{% endif %}
+</form>
+<table>
+  <thead><tr><th>MRN</th><th>Name</th><th>Sex</th><th>Date of birth</th><th>Phone</th></tr></thead>
+  <tbody>
+  {% for p in page %}
+    <tr>
+      <td><a href="{% url 'patient_detail' p.pk %}">{{ p.mrn }}</a></td>
+      <td>{{ p.full_name }}</td><td>{{ p.get_sex_display }}</td>
+      <td>{{ p.date_of_birth|default:"" }}</td><td>{{ p.phone }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5">No patients found.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if page.has_other_pages %}
+<p>
+  {% if page.has_previous %}<a href="?q={{ q|urlencode }}&page={{ page.previous_page_number }}">Previous</a>{% endif %}
+  Page {{ page.number }} of {{ page.paginator.num_pages }}
+  {% if page.has_next %}<a href="?q={{ q|urlencode }}&page={{ page.next_page_number }}">Next</a>{% endif %}
+</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,41 @@
+from functools import wraps
+
+from django.contrib.auth.views import redirect_to_login
+from django.core.exceptions import PermissionDenied
+from django.shortcuts import redirect
+
+from .models import Membership
+
+Role = Membership.Role
+ROLE_PERMISSIONS = {
+    Role.ADMIN: {"patient.view", "patient.register"},
+    Role.RECEPTIONIST: {"patient.view", "patient.register"},
+    Role.DOCTOR: {"patient.view"},
+    Role.NURSE: {"patient.view"},
+    Role.LAB_TECH: {"patient.view"},
+    Role.PHARMACIST: {"patient.view"},
+    Role.BILLING: {"patient.view"},
+}
+
+
+def has_perm(membership, perm):
+    return membership is not None and perm in ROLE_PERMISSIONS.get(membership.role, set())
+
+
+def require_perm(perm):
+    """View needs a logged-in user, a bound hospital, and `perm` for their role there."""
+
+    def decorator(view):
+        @wraps(view)
+        def wrapper(request, *args, **kwargs):
+            if not request.user.is_authenticated:
+                return redirect_to_login(request.get_full_path())
+            if request.hospital is None:
+                return redirect("choose_hospital")
+            if not has_perm(request.membership, perm):
+                raise PermissionDenied
+            return view(request, *args, **kwargs)
+
+        return wrapper
+
+    return decorator

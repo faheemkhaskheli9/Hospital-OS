@@ -1,1 +1,38 @@
 # Hospital-OS
+
+Multi-hospital management system: patient registry, OPD, IPD, lab, pharmacy and
+billing, with each hospital's data isolated. Built with Django and PostgreSQL.
+
+- Product scope: [docs/PRD.md](docs/PRD.md)
+- Architecture and rules (tenancy, audit, MRN, money): [docs/TRD.md](docs/TRD.md)
+- Task status: [docs/TASKS.md](docs/TASKS.md)
+
+## What works today
+- Hospitals as tenants; staff belong to one or more hospitals with a role in each.
+- The working hospital is bound to the session and validated on every request;
+  another hospital's records return 404.
+- Patient registration with a per-hospital MRN (`A-000001`), search, and detail view.
+- An append-only audit log of patient registrations **and** views.
+
+## Run locally
+```bash
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt   # .venv/bin/python on Linux/macOS
+.venv/Scripts/python manage.py migrate
+.venv/Scripts/python manage.py createsuperuser
+.venv/Scripts/python manage.py runserver
+```
+In `/admin/`, create a Hospital and a Membership linking your user to it, then
+open `/`.
+
+## Test
+```bash
+.venv/Scripts/python manage.py test
+```
+CI runs the checks, migration check, tests on PostgreSQL 16, and `check --deploy`.
+
+## Configuration
+SQLite by default. For PostgreSQL set `DB_ENGINE=django.db.backends.postgresql`
+and `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`. Production needs
+`DJANGO_DEBUG=0`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, and the
+`DJANGO_SECURE_HSTS_*` settings.

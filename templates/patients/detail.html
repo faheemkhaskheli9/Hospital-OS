@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ patient.mrn }}{% endblock %}
+{% block content %}
+<h1>{{ patient.full_name }} <small>{{ patient.mrn }}</small></h1>
+<table>
+  <tr><th>Sex</th><td>{{ patient.get_sex_display }}</td></tr>
+  <tr><th>Date of birth</th><td>{{ patient.date_of_birth|default:"—" }}</td></tr>
+  <tr><th>Phone</th><td>{{ patient.phone|default:"—" }}</td></tr>
+  <tr><th>CNIC</th><td>{{ patient.cnic|default:"—" }}</td></tr>
+  <tr><th>Address</th><td>{{ patient.address|default:"—"|linebreaksbr }}</td></tr>
+  <tr><th>Registered</th><td>{{ patient.registered_at }} by {{ patient.registered_by|default:"—" }}</td></tr>
+</table>
+<p><a href="{% url 'patient_list' %}">Back to patients</a></p>
+{% endblock %}
