@@ -1,16 +1,17 @@
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Max
+from django.forms.models import model_to_dict
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from hospitals.models import AuditEvent, Membership
-from hospitals.permissions import require_perm
+from hospitals.permissions import has_perm, require_perm
 from patients.models import Patient
 
-from .forms import DepartmentForm, ScheduleForm, VisitForm
+from .forms import ConsultationForm, DepartmentForm, ScheduleForm, VisitForm
 from .models import Department, DoctorSchedule, Visit
 
 
@@ -64,6 +65,49 @@ def visit_status(request, pk):
     visit.save(update_fields=["status"])
     AuditEvent.record(request, f"opd.visit.{new}", visit)
     return redirect("opd_queue")
+
+
+@require_perm("consultation.view")
+@require_http_methods(["GET", "POST"])
+def consultation(request, pk):
+    """A visit's consultation record: every entry, newest first, and for the sitting's doctor a form
+    pre-filled from the latest entry. Saving never edits; it appends an entry (a correction after the first)."""
+    visit = get_object_or_404(Visit.objects.select_related("patient", "schedule__doctor__user", "schedule__department"),
+                              pk=pk, hospital=request.hospital)
+    can_write = has_perm(request.membership, "opd.consult") and visit.schedule.doctor_id == request.membership.pk
+    entries = list(visit.consultations.select_related("written_by"))
+    latest = entries[-1] if entries else None
+    form = None
+    if request.method == "POST":
+        if not can_write:
+            raise PermissionDenied
+        if visit.status == Visit.Status.CANCELLED:
+            return HttpResponseBadRequest("This visit was cancelled.")
+        form = ConsultationForm(request.POST)
+        if form.is_valid():
+            with transaction.atomic():
+                visit = Visit.objects.select_for_update().get(pk=visit.pk)
+                current = visit.consultations.last()
+                if (current.pk if current else None) != form.cleaned_data["based_on"]:
+                    form.add_error(None, "This record changed while you were writing; your text is below, re-check it against the latest entry and save again.")
+                    form.data = form.data.copy()
+                    form.data["based_on"] = current.pk if current else ""
+                else:
+                    entry = form.save(commit=False)
+                    entry.hospital, entry.visit, entry.corrects, entry.written_by = request.hospital, visit, current, request.user
+                    entry.save()
+                    AuditEvent.record(request, "opd.consultation.correct" if current else "opd.consultation.add", entry)
+                    if visit.status == Visit.Status.WAITING:
+                        visit.status = Visit.Status.SEEN
+                        visit.save(update_fields=["status"])
+                        AuditEvent.record(request, "opd.visit.seen", visit)
+                    return redirect("consultation", visit.pk)
+    else:
+        AuditEvent.record(request, "opd.consultation.view", visit)
+        if can_write and visit.status != Visit.Status.CANCELLED:
+            initial = model_to_dict(latest, fields=ConsultationForm._meta.fields) if latest else {}
+            form = ConsultationForm(initial={**initial, "correction_reason": "", "based_on": latest.pk if latest else None})
+    return render(request, "opd/consultation.html", {"visit": visit, "entries": entries[::-1], "form": form})
 
 
 @require_perm("opd.setup")

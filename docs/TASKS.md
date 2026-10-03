@@ -48,7 +48,15 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - `opd.visit.add`, `opd.visit.seen`, `opd.visit.cancelled` write an `AuditEvent`
   - Tests (`opd/tests.py`, +5): token sequence + capacity + duplicate + audit, cancelled slot freed / token not reused / closed visit locked, date rules, tenant scope + doctor-only-own + doctor cannot book, sitting with visits not removable
   - Not covered yet: no per-slot appointment times (only sitting time + token); no "called / in consultation" state or token display screen; queue is today only (future appointments show on the patient page); no date exceptions (doctor leave) so appointments can be booked on a holiday; the token lock is untested under real concurrency (SQLite)
-- [ ] Consultation: vitals, complaint, diagnosis, notes (append-only corrections)
+- [x] **Consultation: vitals, complaint, diagnosis, notes (append-only corrections)** (branch `feat/m1-foundation`, 2026-10-03)
+  - `opd.Consultation`: one entry of a visit's record — hospital, visit, vitals (BP systolic/diastolic, pulse, temperature °C, respiratory rate, SpO₂, weight kg; all optional, range-checked by model validators), presenting complaint (required), diagnosis and notes (free text), written by/at
+  - Append-only like `AuditEvent`: `save()` on an existing row and `delete()` raise. A correction is a new entry with `corrects` → the entry it replaces (one-to-one, so the history is a single chain) and a required `correction_reason`; DB constraint allows only one original (non-correction) entry per visit
+  - New permissions: `opd.consult` (doctor) writes, `consultation.view` (doctor, nurse) reads. Only the doctor of the visit's sitting may write; any doctor or nurse of the hospital may read (continuity of care); receptionist/admin/lab/pharmacy/billing get 403; another hospital's visit is 404; a cancelled visit cannot be written (400)
+  - `/opd/visits/<id>/consultation/`: newest entry marked "Current", earlier ones "Superseded" with the correction reason; the writing doctor gets a form pre-filled from the latest entry. Linked from the queue (doctors, nurses) and from seen visits on the patient page
+  - Stale-form guard: the form carries the id of the entry it was based on; the save runs with the visit row locked and is refused if a newer entry exists, so a correction never silently overrides one the doctor did not see
+  - First entry on a waiting visit marks it seen. `opd.consultation.add`, `opd.consultation.correct`, `opd.consultation.view` (object = the visit) and `opd.visit.seen` write an `AuditEvent` (no clinical content in the event)
+  - Tests (`opd/tests.py`, +4): first entry → seen + audit, correction needs reason and keeps the original, view audited; stale form refused twice + SpO₂ > 100 rejected; model-level save/delete raise; roles (other doctor read-only, nurse read-only, receptionist 403, cancelled 400, foreign hospital 404)
+  - Not covered yet: no ICD-10 coding (diagnosis is free text); nurses cannot record vitals on their own (vitals belong to the doctor's entry); no BMI or abnormal-value flags; consultation is not printable; queryset `.update()`/`.delete()` bypass the append-only guard (same as `AuditEvent`, closed by the planned DB-level controls)
 - [ ] Prescriptions
 
 ## Milestone 3 — IPD

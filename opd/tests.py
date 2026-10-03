@@ -8,7 +8,7 @@ from django.utils import timezone
 from hospitals.models import AuditEvent, Hospital, Membership
 from patients.models import Patient
 
-from .models import Department, DoctorSchedule, Visit
+from .models import Consultation, Department, DoctorSchedule, Visit
 
 User = get_user_model()
 Role = Membership.Role
@@ -181,3 +181,74 @@ class VisitTests(TestCase):
         self.client.force_login(self.member("boss", self.a, Role.ADMIN).user)
         self.assertEqual(self.client.post(reverse("schedule_delete", args=[self.s.pk])).status_code, 400)
         self.assertTrue(DoctorSchedule.objects.filter(pk=self.s.pk).exists())
+
+
+class ConsultationTests(TestCase):
+    setUp = VisitTests.setUp  # same hospitals, doctors, sittings and patients
+    member = VisitTests.member
+
+    def visit(self, patient=None, schedule=None, hospital=None, **kw):
+        return Visit.objects.create(hospital=hospital or self.a, patient=patient or self.p1, schedule=schedule or self.s,
+                                    date=self.today, token=Visit.objects.count() + 1, kind="walk_in", **kw)
+
+    def write(self, visit, based_on="", **fields):
+        data = {"complaint": "Fever 3 days", "bp_systolic": 120, "bp_diastolic": 80, "temperature_c": "38.5", "based_on": based_on, **fields}
+        return self.client.post(reverse("consultation", args=[visit.pk]), data)
+
+    def test_first_entry_marks_seen_and_correction_appends(self):
+        v = self.visit()
+        self.client.force_login(self.doc.user)
+        self.assertRedirects(self.write(v, diagnosis="Viral fever"), reverse("consultation", args=[v.pk]))
+        first = Consultation.objects.get()
+        v.refresh_from_db()
+        self.assertEqual((v.status, first.diagnosis, first.corrects), ("seen", "Viral fever", None))
+        self.assertTrue(AuditEvent.objects.filter(action="opd.consultation.add", object_id=str(first.pk)).exists())
+        # correcting needs a reason; the earlier entry is kept, not edited
+        self.assertContains(self.write(v, based_on=first.pk, diagnosis="Typhoid"), "Say why")
+        self.write(v, based_on=first.pk, diagnosis="Typhoid", correction_reason="Widal positive")
+        first_now, second = Consultation.objects.all()
+        self.assertEqual((first_now.diagnosis, second.diagnosis, second.corrects), ("Viral fever", "Typhoid", first))
+        self.assertTrue(AuditEvent.objects.filter(action="opd.consultation.correct", object_id=str(second.pk)).exists())
+        page = self.client.get(reverse("consultation", args=[v.pk]))
+        self.assertContains(page, "Superseded")
+        self.assertContains(page, "Widal positive")
+        self.assertTrue(AuditEvent.objects.filter(action="opd.consultation.view", object_id=str(v.pk)).exists())
+
+    def test_stale_form_and_out_of_range_vitals_rejected(self):
+        v = self.visit()
+        self.client.force_login(self.doc.user)
+        self.write(v)
+        first = Consultation.objects.get()
+        self.assertContains(self.write(v), "changed while you were writing")  # form opened before the first save
+        self.write(v, based_on=first.pk, correction_reason="typo")
+        self.assertContains(self.write(v, based_on=first.pk, correction_reason="again"), "changed while you were writing")
+        self.assertContains(self.write(v, based_on=Consultation.objects.last().pk, correction_reason="x", spo2=120), "less than or equal to 100")
+        self.assertEqual(Consultation.objects.count(), 2)
+
+    def test_append_only_at_model_level(self):
+        entry = Consultation.objects.create(hospital=self.a, visit=self.visit(), complaint="Cough")
+        entry.complaint = "Changed"
+        with self.assertRaises(ValueError):
+            entry.save()
+        with self.assertRaises(ValueError):
+            entry.delete()
+
+    def test_roles_and_tenant_scope(self):
+        v, other = self.visit(), self.visit(patient=self.p2, schedule=self.s2)
+        cancelled = self.visit(patient=self.p3, status="cancelled")
+        self.client.force_login(self.doc.user)
+        self.assertEqual(self.write(other).status_code, 403)  # another doctor's sitting: read yes, write no
+        page = self.client.get(reverse("consultation", args=[other.pk]))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, "<form method=\"post\">")
+        self.assertEqual(self.write(cancelled).status_code, 400)
+        nurse = self.member("nurse", self.a, Role.NURSE)
+        self.client.force_login(nurse.user)
+        self.assertEqual(self.client.get(reverse("consultation", args=[v.pk])).status_code, 200)
+        self.assertEqual(self.write(v).status_code, 403)
+        self.client.force_login(self.rec.user)
+        self.assertEqual(self.client.get(reverse("consultation", args=[v.pk])).status_code, 403)
+        b_doc = self.member("drB", self.b, Role.DOCTOR)
+        self.client.force_login(b_doc.user)
+        self.assertEqual(self.client.get(reverse("consultation", args=[v.pk])).status_code, 404)
+        self.assertFalse(Consultation.objects.exists())

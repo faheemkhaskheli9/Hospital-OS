@@ -19,6 +19,9 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 - Reception books appointments or issues walk-in tokens from the patient page;
   `/opd/queue/` shows today's queue (doctors see their own sittings) and marks
   visits seen or cancelled.
+- Doctors record the consultation (vitals, complaint, diagnosis, notes) for
+  their own visits; doctors and nurses can read it. Entries are append-only: a
+  correction is a new entry with a reason, and the earlier one stays visible.
 
 ## Run locally
 ```bash

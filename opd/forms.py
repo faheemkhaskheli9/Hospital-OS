@@ -3,7 +3,27 @@ from django.utils import timezone
 
 from hospitals.models import Membership
 
-from .models import Department, DoctorSchedule, Visit
+from .models import Consultation, Department, DoctorSchedule, Visit
+
+
+class ConsultationForm(forms.ModelForm):
+    # The entry the doctor was looking at; the view refuses the save if a newer one exists by then.
+    based_on = forms.IntegerField(required=False, widget=forms.HiddenInput)
+
+    class Meta:
+        model = Consultation
+        fields = ["bp_systolic", "bp_diastolic", "pulse", "temperature_c", "resp_rate", "spo2", "weight_kg",
+                  "complaint", "diagnosis", "notes", "correction_reason"]
+        widgets = {f: forms.Textarea(attrs={"rows": 3}) for f in ("complaint", "diagnosis", "notes")}
+        help_texts = {"correction_reason": "Required when changing an earlier entry."}
+
+    def clean(self):
+        data = super().clean()
+        if data.get("based_on") and not data.get("correction_reason", "").strip():
+            self.add_error("correction_reason", "Say why the earlier entry is being corrected.")
+        if not data.get("based_on"):
+            data["correction_reason"] = ""
+        return data
 
 
 class VisitForm(forms.ModelForm):

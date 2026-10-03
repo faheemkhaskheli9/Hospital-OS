@@ -66,4 +66,5 @@ def patient_detail(request, pk):
         "patient": patient,
         "visits": patient.visits.select_related("schedule__doctor__user", "schedule__department").order_by("-date", "-token"),
         "can_book": has_perm(request.membership, "opd.book"),
+        "can_view_notes": has_perm(request.membership, "consultation.view"),
     })

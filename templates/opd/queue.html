@@ -11,7 +11,8 @@
       <td><a href="{% url 'patient_detail' v.patient.pk %}">{{ v.patient.mrn }}</a> {{ v.patient.full_name }}</td>
       <td>{{ v.get_kind_display }}</td>
       <td>{{ v.get_status_display }}</td>
-      <td>{% if v.status == "waiting" %}
+      <td>{% if request.membership.role in "doctor nurse" and v.status != "cancelled" %}<a href="{% url 'consultation' v.pk %}">Consultation</a>{% endif %}
+        {% if v.status == "waiting" %}
         <form method="post" action="{% url 'visit_status' v.pk %}" style="display:inline">{% csrf_token %}<button name="status" value="seen">Seen</button> <button name="status" value="cancelled">Cancel</button></form>
       {% endif %}</td>
     </tr>
