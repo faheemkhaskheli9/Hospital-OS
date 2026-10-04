@@ -11,6 +11,7 @@ urlpatterns = [
     path("patients/", include("patients.urls")),
     path("opd/", include("opd.urls")),
     path("ipd/", include("ipd.urls")),
+    path("lab/", include("lab.urls")),
     path("accounts/", include("django.contrib.auth.urls")),
     path("admin/", admin.site.urls),
 ]

@@ -100,7 +100,14 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Not covered yet: no correction chain (unlike consultations); no abnormal-value flags, trend graph or fluid input/output; no medication administration record (MAR) — needs the pharmacy catalogue (M5); chart not printed on the discharge summary
 
 ## Milestone 4 — Lab
-- [ ] Test catalogue with reference ranges
+- [x] **Test catalogue with reference ranges** (branch `feat/m1-foundation`, 2026-10-04)
+  - New `lab` app: `LabTest` (hospital, code, name, sample type blood / serum / urine / stool / swab / CSF / other, unit, reference low / high, reference text, active flag). Code is stored upper-case and unique per hospital (DB constraint + case-insensitive form check)
+  - Reference is either a numeric range (either end may be open: `≤ 200 mg/dL`, `≥ 40`) or text for qualitative tests (`Negative`), not both; low above high is rejected by the form and by a DB check constraint. `LabTest.reference` formats it for the page and the future report (`13.5–17.5 g/dL`)
+  - Tests are never deleted (orders will point at them): a retired test is deactivated, and the ordering task will offer active tests only
+  - New permission `lab.setup` (admin only). `/lab/setup/` lists the catalogue and adds a test; `/lab/tests/<id>/` edits one (name, unit, range fix); `/lab/tests/<id>/toggle/` (POST) deactivates/reactivates; both 404 across hospitals. Header shows "Lab setup" to admins
+  - `lab.test.add`, `lab.test.update` write an `AuditEvent`
+  - Tests (`lab/tests.py`, 4): admin-only (lab tech, doctor, receptionist 403) + tenant-scoped list/edit/toggle; code and range validation, open-ended and text references, same code allowed in another hospital; edit + toggle + audit; DB rejects an inverted range. Suite: 45 tests
+  - Not covered yet: one range per test — no sex- or age-specific ranges (e.g. Hb differs for men and women) and no critical/panic limits; no panels (CBC as a group of tests); no price (billing M6 tariffs); editing a range is safe only once results copy the range they were read against — the results task must snapshot it
 - [ ] Orders from OPD/IPD, sample tracking, results, printable report
 
 ## Milestone 5 — Pharmacy

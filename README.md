@@ -27,6 +27,8 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   nurses or doctors move a patient to another bed, and a doctor discharges with
   a printable discharge summary. One open stay per patient and per bed is
   enforced by the database.
+- Lab: admins keep the hospital's test catalogue (`/lab/setup/`) — code, sample
+  type, unit and a reference range or reference text per test.
 
 ## Run locally
 ```bash
