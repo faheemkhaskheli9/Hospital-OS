@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Ward medicines{% endblock %}
+{% block content %}
+<h1>Ward medicines</h1>
+<p>Inpatients with running medication orders. <a href="{% url 'pharmacy_dispense_queue' %}">OPD prescriptions</a></p>
+<table>
+  <tr><th>Bed</th><th>Patient</th><th>Admitted</th><th>Orders issued</th></tr>
+  {% for a in rows %}
+    <tr>
+      <td>{{ a.bed.room.ward }} · {{ a.bed.room }} · {{ a.bed.label }}</td>
+      <td><a href="{% url 'pharmacy_ward_dispense' a.pk %}">{{ a.patient.mrn }} · {{ a.patient.full_name }}</a></td>
+      <td>{{ a.admitted_at|date:"d M Y H:i" }}</td>
+      <td>{{ a.issued }} of {{ a.running }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">No inpatient has a running medication order.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

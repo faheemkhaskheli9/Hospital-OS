@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Ward medicines · {{ a.patient.mrn }}{% endblock %}
+{% block content %}
+<h1>Ward medicines</h1>
+<p><a href="{% url 'pharmacy_ward_queue' %}">All inpatients</a></p>
+<p><strong>{{ a.patient.full_name }}</strong> · MRN {{ a.patient.mrn }} · {{ a.bed.room.ward }} · {{ a.bed.room }} · {{ a.bed.label }} · Dr {{ a.doctor.user }}</p>
+{% if a.discharged_at %}<p style="color:#b00020"><strong>Discharged {{ a.discharged_at|date:"d M Y H:i" }}. Do not issue.</strong></p>{% endif %}
+
+<table>
+  <tr><th>Medicine</th><th>Dose</th><th>Frequency</th><th>Ordered</th><th>Issued</th><th></th></tr>
+  {% for o in orders %}
+    <tr{% if o.stopped_at %} style="color:#888"{% endif %}>
+      <td>{{ o.medicine }}{% if o.instructions %}<br><small>{{ o.instructions }}</small>{% endif %}</td>
+      <td>{{ o.dose }}</td><td>{{ o.get_frequency_display }}</td>
+      <td>{{ o.ordered_at|date:"d M Y H:i" }} by {{ o.ordered_by }}</td>
+      <td>{{ o.issued }}</td>
+      <td>
+        {% if o.stopped_at %}Stopped {{ o.stopped_at|date:"d M Y H:i" }}: {{ o.stop_reason }}
+        {% elif not a.discharged_at %}
+          <form method="post">
+            {% csrf_token %}
+            {% if form_order == o.pk|stringformat:"s" %}{{ form.non_field_errors }}{{ form.quantity.errors }}{% endif %}
+            <input type="hidden" name="order" value="{{ o.pk }}">
+            <input name="quantity" type="number" min="1" required placeholder="Qty" style="width:5em">
+            <button type="submit">Issue</button>
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">No medication orders.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Issued to the ward</h2>
+<table>
+  <tr><th>When</th><th>Medicine</th><th>Batch</th><th>Expiry</th><th>Qty</th><th>By</th></tr>
+  {% for mv in movements %}
+    <tr><td>{{ mv.created_at|date:"d M Y H:i" }}</td><td>{{ mv.batch.medicine }}</td><td>{{ mv.batch.batch_no }}</td>
+        <td>{{ mv.batch.expiry|date:"d M Y" }}</td><td>{{ mv.units }}</td><td>{{ mv.created_by }}</td></tr>
+  {% empty %}
+    <tr><td colspan="6">Nothing issued yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

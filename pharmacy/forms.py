@@ -60,6 +60,15 @@ class DispenseForm(forms.Form):
         self.fields["medicine"].queryset = Medicine.objects.filter(hospital=prescription.hospital, is_active=True)
 
 
+class WardDispenseForm(forms.Form):
+    order = forms.ModelChoiceField(queryset=None, widget=forms.HiddenInput)
+    quantity = forms.IntegerField(min_value=1, help_text="Units to issue to the ward.")
+
+    def __init__(self, *args, admission, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["order"].queryset = admission.medication_orders.select_related("medicine")
+
+
 class AdjustForm(forms.Form):
     quantity = forms.IntegerField(help_text="Negative to remove (damaged, expired, count short); positive to add (count over).")
     reason = forms.CharField(max_length=200)

@@ -89,9 +89,12 @@ def charge_lab_order(lab_order, user):
 
 
 def charge_dispensing(movement, medicine, user):
+    """An OPD prescription line bills the visit; an inpatient medication order bills the admission."""
     if medicine.unit_price:
-        visit = movement.prescription_item.prescription.visit
-        Charge.objects.create(hospital_id=movement.hospital_id, patient_id=visit.patient_id, visit=visit, source=Charge.Source.PHARMACY,
+        visit = movement.prescription_item.prescription.visit if movement.prescription_item_id else None
+        admission = None if visit else movement.medication_order.admission
+        Charge.objects.create(hospital_id=movement.hospital_id, patient_id=(visit or admission).patient_id, visit=visit, admission=admission,
+                              source=Charge.Source.PHARMACY,
                               description=f"{medicine} · batch {movement.batch.batch_no}", quantity=-movement.quantity,
                               unit_price=medicine.unit_price, stock_movement=movement, created_by=user)
 

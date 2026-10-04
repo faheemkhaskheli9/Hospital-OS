@@ -55,7 +55,7 @@
 <h2>Medications (MAR)</h2>
 {{ administration_form.non_field_errors }}
 <table>
-  <tr><th>Medicine</th><th>Dose</th><th>Frequency</th><th>Instructions</th><th>Ordered</th><th>Administrations</th><th></th></tr>
+  <tr><th>Medicine</th><th>Dose</th><th>Frequency</th><th>Instructions</th><th>Ordered</th><th>Issued by pharmacy</th><th>Administrations</th><th></th></tr>
   {% for o in medication_orders %}
     <tr{% if o.stopped_at %} style="color:#888"{% endif %}>
       <td>{{ o.medicine }}</td>
@@ -64,6 +64,7 @@
       <td>{{ o.instructions }}</td>
       <td>{{ o.ordered_at }} by {{ o.ordered_by|default:"—" }}
         {% if o.stopped_at %}<br>Stopped {{ o.stopped_at }} by {{ o.stopped_by|default:"—" }}: {{ o.stop_reason }}{% endif %}</td>
+      <td>{{ o.issued }}</td>
       <td>
         {% for d in o.administrations.all %}{{ d.recorded_at }} · {{ d.get_status_display }}{% if d.note %} ({{ d.note }}){% endif %} · {{ d.recorded_by|default:"—" }}<br>
         {% empty %}None yet.{% endfor %}
@@ -86,7 +87,7 @@
         {% endif %}
       </td>
     </tr>
-  {% empty %}<tr><td colspan="7">No medication orders.</td></tr>{% endfor %}
+  {% empty %}<tr><td colspan="8">No medication orders.</td></tr>{% endfor %}
 </table>
 
 {% if med_order_form %}

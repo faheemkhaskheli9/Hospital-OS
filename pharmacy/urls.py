@@ -10,4 +10,6 @@ urlpatterns = [
     path("batches/<int:pk>/adjust/", views.adjust, name="pharmacy_adjust"),
     path("dispense/", views.dispense_queue, name="pharmacy_dispense_queue"),
     path("dispense/<int:pk>/", views.dispense, name="pharmacy_dispense"),
+    path("ward/", views.ward_queue, name="pharmacy_ward_queue"),
+    path("ward/<int:pk>/", views.ward_dispense, name="pharmacy_ward_dispense"),
 ]

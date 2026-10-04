@@ -101,8 +101,9 @@ class StockMovement(models.Model):
     kind = models.CharField(max_length=10, choices=Kind.choices)
     quantity = models.IntegerField()
     reason = models.CharField(max_length=200, blank=True, help_text="Supplier/invoice for a receipt; why, for an adjustment.")
-    # set on dispensed movements only: the prescription line the stock went out against
+    # set on dispensed movements only, exactly one: the OPD prescription line or the inpatient order the stock went out against
     prescription_item = models.ForeignKey("opd.PrescriptionItem", on_delete=models.PROTECT, null=True, blank=True, related_name="dispensings")
+    medication_order = models.ForeignKey("ipd.MedicationOrder", on_delete=models.PROTECT, null=True, blank=True, related_name="dispensings")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -112,8 +113,10 @@ class StockMovement(models.Model):
             models.CheckConstraint(condition=~Q(quantity=0), name="stock_movement_not_zero"),
             models.CheckConstraint(condition=~Q(kind="received") | Q(quantity__gt=0), name="stock_received_is_positive"),
             models.CheckConstraint(condition=~Q(kind="dispensed") | Q(quantity__lt=0), name="stock_dispensed_is_negative"),
-            models.CheckConstraint(condition=Q(kind="dispensed", prescription_item__isnull=False) | (~Q(kind="dispensed") & Q(prescription_item__isnull=True)),
-                                   name="stock_dispensed_has_prescription_item"),
+            models.CheckConstraint(condition=Q(kind="dispensed", prescription_item__isnull=False, medication_order__isnull=True)
+                                   | Q(kind="dispensed", prescription_item__isnull=True, medication_order__isnull=False)
+                                   | (~Q(kind="dispensed") & Q(prescription_item__isnull=True, medication_order__isnull=True)),
+                                   name="stock_dispensed_has_one_source"),
         ]
 
     def save(self, *args, **kwargs):

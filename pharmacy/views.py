@@ -11,9 +11,10 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 from billing.models import charge_dispensing
 from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
+from ipd.models import Admission, MedicationOrder
 from opd.models import Prescription
 
-from .forms import AdjustForm, DispenseForm, MedicineForm, ReceiveForm
+from .forms import AdjustForm, DispenseForm, MedicineForm, ReceiveForm, WardDispenseForm
 from .models import NEAR_EXPIRY_DAYS, Batch, Medicine, StockMovement
 
 Kind = StockMovement.Kind
@@ -162,22 +163,79 @@ def dispense(request, pk):
         return _render_dispense(request, rx, form, str(form.data.get("item")), status=400)
     item, medicine, quantity = (form.cleaned_data[k] for k in ("item", "medicine", "quantity"))
     with transaction.atomic():
-        # lock the prescription (vs. cancellation) and the medicine's usable batches (vs. other movements)
+        # lock the prescription (vs. cancellation); _take_fefo locks the batches
         if Prescription.objects.select_for_update().get(pk=rx.pk).cancelled_at:
             return HttpResponseBadRequest("This prescription was cancelled; do not dispense.")
-        batches = list(Batch.objects.select_for_update().filter(medicine=medicine, expiry__gte=timezone.localdate()).order_by("expiry", "pk"))
-        on_hand = dict(Batch.with_balance().filter(pk__in=[b.pk for b in batches]).values_list("pk", "on_hand"))
-        if sum(on_hand.values()) < quantity:
-            form.add_error("quantity", f"Only {sum(on_hand.values())} usable in stock.")
-        else:
-            remaining = quantity
-            for batch in batches:
-                take = min(on_hand[batch.pk], remaining)
-                if take > 0:
-                    movement = StockMovement.objects.create(hospital=request.hospital, batch=batch, kind=Kind.DISPENSED, quantity=-take,
-                                                            prescription_item=item, reason=f"Rx #{rx.pk}", created_by=request.user)
-                    charge_dispensing(movement, medicine, request.user)
-                    AuditEvent.record(request, "pharmacy.stock.dispense", movement)
-                    remaining -= take
+        short = _take_fefo(request, medicine, quantity, f"Rx #{rx.pk}", prescription_item=item)
+        if short is None:
             return redirect("pharmacy_dispense", rx.pk)
+        form.add_error("quantity", short)
     return _render_dispense(request, rx, form, str(item.pk), status=400)
+
+
+def _take_fefo(request, medicine, quantity, reason, **source):
+    """Inside the caller's transaction: hand over `quantity` units from the earliest-expiring usable
+    batches (locked), one charged and audited movement per batch. Returns an error message if short
+    (nothing written), else None. `source` is the prescription_item or medication_order."""
+    batches = list(Batch.objects.select_for_update().filter(medicine=medicine, expiry__gte=timezone.localdate()).order_by("expiry", "pk"))
+    on_hand = dict(Batch.with_balance().filter(pk__in=[b.pk for b in batches]).values_list("pk", "on_hand"))
+    if sum(on_hand.values()) < quantity:
+        return f"Only {sum(on_hand.values())} usable in stock."
+    remaining = quantity
+    for batch in batches:
+        take = min(on_hand[batch.pk], remaining)
+        if take > 0:
+            movement = StockMovement.objects.create(hospital=request.hospital, batch=batch, kind=Kind.DISPENSED, quantity=-take,
+                                                    reason=reason, created_by=request.user, **source)
+            charge_dispensing(movement, medicine, request.user)
+            AuditEvent.record(request, "pharmacy.stock.dispense", movement)
+            remaining -= take
+    return None
+
+
+@require_perm("pharmacy.dispense")
+@require_GET
+def ward_queue(request):
+    """Inpatients with running medication orders, for issuing ward medicines."""
+    running = Q(medication_orders__stopped_at__isnull=True)
+    rows = Admission.objects.filter(hospital=request.hospital, discharged_at__isnull=True).annotate(
+        running=Count("medication_orders", filter=running, distinct=True),
+        issued=Count("medication_orders", filter=running & Q(medication_orders__dispensings__isnull=False), distinct=True),
+    ).filter(running__gt=0).select_related("patient", "bed__room__ward").order_by("bed__room__ward__name", "bed__room__name", "bed__label")
+    return render(request, "pharmacy/ward_queue.html", {"rows": rows})
+
+
+def _render_ward(request, admission, form=None, form_order=None, status=200):
+    return render(request, "pharmacy/ward_dispense.html", {
+        "a": admission,
+        "orders": admission.medication_orders.select_related("medicine", "ordered_by")
+                           .annotate(issued=Coalesce(Sum("dispensings__quantity"), 0) * -1),
+        "movements": StockMovement.objects.filter(medication_order__admission=admission).select_related("batch__medicine", "created_by")
+                                          .annotate(units=F("quantity") * -1),
+        "form": form, "form_order": form_order,
+    }, status=status)
+
+
+@require_perm("pharmacy.dispense")
+@require_http_methods(["GET", "POST"])
+def ward_dispense(request, pk):
+    """Issue stock for an inpatient's medication order, first-expiry-first, charged to the admission."""
+    admission = get_object_or_404(Admission.objects.select_related("patient", "bed__room__ward", "doctor__user"), pk=pk, hospital=request.hospital)
+    if request.method == "GET":
+        AuditEvent.record(request, "pharmacy.admission.view", admission)
+        return _render_ward(request, admission)
+    form = WardDispenseForm(request.POST, admission=admission)
+    if not form.is_valid():
+        return _render_ward(request, admission, form, str(form.data.get("order")), status=400)
+    order, quantity = form.cleaned_data["order"], form.cleaned_data["quantity"]
+    with transaction.atomic():
+        # lock the admission (vs. discharge) and the order (vs. stop), the same locks ipd takes
+        if Admission.objects.select_for_update().get(pk=admission.pk).discharged_at:
+            return HttpResponseBadRequest("This patient is discharged; do not issue ward medicines.")
+        if MedicationOrder.objects.select_for_update().get(pk=order.pk).stopped_at:
+            return HttpResponseBadRequest("This medication order is stopped; do not issue.")
+        short = _take_fefo(request, order.medicine, quantity, f"Ward · admission #{admission.pk}", medication_order=order)
+        if short is None:
+            return redirect("pharmacy_ward_dispense", admission.pk)
+        form.add_error("quantity", short)
+    return _render_ward(request, admission, form, str(order.pk), status=400)

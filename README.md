@@ -44,7 +44,8 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   quantities and a low-stock flag per medicine. Pharmacists dispense OPD
   prescriptions from `/pharmacy/dispense/`: each line is matched to a
   catalogue medicine and stock is taken from the earliest-expiring usable
-  batches.
+  batches. Ward medicines for inpatients' medication orders are issued the
+  same way from `/pharmacy/ward/` and charged to the admission.
 - Billing: admins set prices on `/billing/tariffs/` (consultation fee per
   department, bed rate per night per ward, lab test prices, medicine price per
   unit). Every module posts charges at the price of the moment: booking a visit,

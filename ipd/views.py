@@ -1,4 +1,6 @@
 from django.db import IntegrityError, transaction
+from django.db.models import Sum
+from django.db.models.functions import Coalesce
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -148,6 +150,7 @@ def _render_admission(request, admission, status=200, **forms):
         "chart_form": NursingEntryForm() if can("ipd.chart") else None,
         "discharge_form": DischargeForm() if can("ipd.discharge") else None,
         "medication_orders": admission.medication_orders.select_related("medicine", "ordered_by", "stopped_by")
+                                      .annotate(issued=Coalesce(Sum("dispensings__quantity"), 0) * -1)
                                       .prefetch_related("administrations__recorded_by"),
         "med_order_form": MedicationOrderForm(hospital=request.hospital) if can("ipd.med_order") else None,
         "can_stop_medication": can("ipd.med_order"),

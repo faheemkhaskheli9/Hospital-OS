@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -6,7 +7,9 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from billing.models import Charge, statement
 from hospitals.models import AuditEvent, Hospital, Membership
+from ipd.models import Admission, Bed, MedicationOrder, Room, Ward
 from opd.models import Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
 from patients.models import Patient
 
@@ -186,3 +189,77 @@ class DispensingTests(TestCase):
         self.assertEqual(self.client.get(reverse("pharmacy_dispense", args=[b_rx.pk])).status_code, 404)
         self.assertNotContains(self.client.get(reverse("pharmacy_dispense_queue")), f"#{b_rx.pk}<")
         self.assertContains(self.client.get(reverse("pharmacy_dispense_queue"), {"rx": rx.pk}), f"#{rx.pk}<")
+
+
+class WardDispensingTests(TestCase):
+    setUp = PharmacyStockTests.setUp
+    member = PharmacyStockTests.member
+    stock = DispensingTests.stock
+
+    def admit(self, hospital, mrn, medicine):
+        doc = self.member(f"dr-{mrn}", hospital, Role.DOCTOR)
+        room = Room.objects.create(hospital=hospital, ward=Ward.objects.create(hospital=hospital, name=f"Ward {mrn}"), name="Bay")
+        patient = Patient.objects.create(hospital=hospital, mrn=mrn, full_name=f"Pat {mrn}", sex="F")
+        admission = Admission.objects.create(hospital=hospital, patient=patient, bed=Bed.objects.create(hospital=hospital, room=room, label="1"),
+                                             doctor=doc, reason="Fever")
+        order = MedicationOrder.objects.create(hospital=hospital, admission=admission, medicine=medicine, dose="1 tab", frequency="TDS")
+        return admission, order
+
+    def issue(self, admission, order, qty):
+        return self.client.post(reverse("pharmacy_ward_dispense", args=[admission.pk]), {"order": order.pk, "quantity": qty})
+
+    def test_issue_fefo_charged_to_admission_and_rules(self):
+        self.pcm.unit_price = Decimal("2.50")
+        self.pcm.save(update_fields=["unit_price"])
+        expired = self.stock("OLD", -1, 50)
+        late, soon = self.stock("LATE", 300, 20), self.stock("SOON", 30, 10)
+        admission, order = self.admit(self.a, "A-1", self.pcm)
+        other, other_order = self.admit(self.a, "A-2", self.pcm)
+        b_admission, _ = self.admit(self.b, "B-1", self.b_med)
+        self.client.force_login(self.pharmacist)
+        queue = self.client.get(reverse("pharmacy_ward_queue"))
+        self.assertContains(queue, "A-1 · Pat A-1")
+        self.assertNotContains(queue, "B-1")
+        self.assertContains(queue, "0 of 1")
+
+        self.assertContains(self.issue(admission, order, 31), "Only 30 usable", status_code=400)  # expired batch never counts
+        self.assertEqual(self.issue(admission, order, 0).status_code, 400)
+        self.assertEqual(self.issue(admission, other_order, 1).status_code, 400)  # another patient's order
+        self.assertRedirects(self.issue(admission, order, 15), reverse("pharmacy_ward_dispense", args=[admission.pk]))
+        self.assertEqual((soon.balance(), late.balance(), expired.balance()), (0, 15, 50))
+        moves = StockMovement.objects.filter(kind="dispensed")
+        self.assertEqual(set(moves.values_list("medication_order", "prescription_item")), {(order.pk, None)})
+        charges = Charge.objects.filter(source="pharmacy")
+        self.assertEqual(set(charges.values_list("admission", "visit")), {(admission.pk, None)})
+        self.assertEqual(statement(admission)["charged"], Decimal("37.50"))  # 15 × 2.50 on the running bill
+        self.assertEqual(AuditEvent.objects.filter(action="pharmacy.stock.dispense").count(), 2)  # one per batch
+        self.assertContains(self.client.get(reverse("pharmacy_ward_queue")), "1 of 1")
+        self.assertContains(self.client.get(reverse("pharmacy_ward_dispense", args=[admission.pk])), "SOON")
+        self.assertTrue(AuditEvent.objects.filter(action="pharmacy.admission.view", object_id=str(admission.pk)).exists())
+
+        self.client.force_login(admission.doctor.user)  # the ward sees what pharmacy issued
+        self.assertEqual(self.client.get(reverse("admission_detail", args=[admission.pk])).context["medication_orders"][0].issued, 15)
+
+        self.client.force_login(self.pharmacist)
+        order.stopped_at, order.stop_reason = timezone.now(), "Course done"
+        order.save(update_fields=["stopped_at", "stop_reason"])
+        self.assertEqual(self.issue(admission, order, 1).status_code, 400)
+        self.assertNotContains(self.client.get(reverse("pharmacy_ward_queue")), "A-1 · Pat A-1")  # no running order left
+        other.discharged_at = timezone.now()
+        other.save(update_fields=["discharged_at"])
+        self.assertEqual(self.issue(other, other_order, 1).status_code, 400)
+        self.assertEqual(moves.count(), 2)
+
+        for role in (Role.ADMIN, Role.DOCTOR, Role.NURSE):
+            self.client.force_login(self.member(f"u-{role}", self.a, role).user)
+            self.assertEqual(self.client.get(reverse("pharmacy_ward_queue")).status_code, 403)
+            self.assertEqual(self.issue(admission, order, 1).status_code, 403)
+        self.client.force_login(self.member("pharm-b", self.b, Role.PHARMACIST).user)
+        self.assertEqual(self.client.get(reverse("pharmacy_ward_dispense", args=[admission.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("pharmacy_ward_dispense", args=[b_admission.pk])).status_code, 200)
+
+        batch = Batch.objects.create(hospital=self.a, medicine=self.pcm, batch_no="X", expiry=self.today)
+        item = DispensingTests.rx(self).items.get()
+        for kind, src in (("dispensed", {"medication_order": order, "prescription_item": item}), ("adjusted", {"medication_order": order})):
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                StockMovement.objects.create(hospital=self.a, batch=batch, kind=kind, quantity=-1, **src)
