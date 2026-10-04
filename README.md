@@ -19,7 +19,8 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   explicit "still prescribe" tick, which is audited. Matching covers common
   drug classes, so a penicillin allergy also warns on amoxicillin.
 - An append-only audit log of patient registrations **and** views; hospital admins
-  read it at `/audit/`, filtered by patient MRN, user, action or date.
+  read it at `/audit/`, filtered by patient MRN (every record of that patient:
+  visits, prescriptions, lab orders, medicines, bills), user, action or date.
 - Hospital admins manage staff (`/staff/`) and set up OPD departments and weekly
   doctor schedules (`/opd/setup/`).
 - Reception books appointments or issues walk-in tokens from the patient page;

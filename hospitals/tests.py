@@ -16,6 +16,7 @@ from patients.models import Patient
 
 from .middleware import CurrentHospitalMiddleware, set_db_hospital
 from .models import AuditEvent, Hospital, Membership
+from .views import PATIENT_LINKS
 
 rls_migration = import_module("hospitals.migrations.0003_row_level_security")
 
@@ -110,6 +111,47 @@ class StaffManagementTests(TestCase):
         self.assertEqual(rows(**{"from": str(today + timedelta(days=1))}), [])
         self.assertEqual(self.client.get(url, {"to": "2026-13-01"}).status_code, 400)
         self.assertContains(self.client.get(url, {"user": "rec"}), "patient.view")
+
+    def test_mrn_filter_traces_records_linked_to_the_patient(self):
+        from billing.models import Charge, Payment
+        from lab.models import LabOrder, LabOrderItem, LabTest
+        from opd.models import Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
+        from patients.models import Allergy
+
+        doc = Membership.objects.get(user=self.member("doc", self.a, Role.DOCTOR))
+        sitting = DoctorSchedule.objects.create(
+            hospital=self.a, doctor=doc, department=Department.objects.create(hospital=self.a, name="Medicine"),
+            weekday=timezone.localdate().weekday(), start_time="09:00", end_time="12:00")
+
+        def records(mrn):
+            p = Patient.objects.create(hospital=self.a, mrn=mrn, full_name=mrn, sex="F")
+            visit = Visit.objects.create(hospital=self.a, patient=p, schedule=sitting, date=timezone.localdate(),
+                                         token=Visit.objects.count() + 1, kind="walk_in")
+            rx = Prescription.objects.create(hospital=self.a, visit=visit)
+            order = LabOrder.objects.create(hospital=self.a, patient=p, visit=visit)
+            return [
+                Allergy.objects.create(hospital=self.a, patient=p, substance="Penicillin"), visit, rx,
+                PrescriptionItem.objects.create(prescription=rx, medicine="Amoxil", dose="1", frequency="BD", duration_days=5),
+                order, LabOrderItem.objects.create(order=order, test=LabTest.objects.get_or_create(
+                    hospital=self.a, code="HB", defaults={"name": "Hb", "sample": "blood"})[0]),
+                Charge.objects.create(hospital=self.a, patient=p, visit=visit, source="service", description="ECG",
+                                      quantity=1, unit_price=500),
+                Payment.objects.create(hospital=self.a, number=Payment.objects.count() + 1, patient=p, visit=visit,
+                                       kind="payment", method="cash", amount=500),
+            ]
+
+        mine, theirs = records("A-000001"), records("A-000002")
+        for obj in mine + theirs:
+            AuditEvent.objects.create(hospital=self.a, actor=self.admin, action="x.view",
+                                      object_type=obj._meta.label_lower, object_id=str(obj.pk))
+        self.client.force_login(self.admin)
+        found = {(e.object_type, e.object_id) for e in self.client.get(reverse("audit_log"), {"mrn": "A-000001"}).context["page"]}
+        self.assertEqual(found, {(o._meta.label_lower, str(o.pk)) for o in mine})
+
+        # Every model with a direct patient FK is traced (deeper chains are listed by hand)
+        direct = {m._meta.label_lower for m in apps.get_models()
+                  if any(f.name == "patient" and f.is_relation for f in m._meta.fields)}
+        self.assertLessEqual(direct, set(PATIENT_LINKS))
 
 
 class OnboardHospitalTests(TestCase):

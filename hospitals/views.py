@@ -1,12 +1,16 @@
 import secrets
 from datetime import date, datetime, time, timedelta
+from functools import reduce
+from operator import or_
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import CharField, Q
+from django.db.models.functions import Cast
 from django.utils import timezone
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -16,6 +20,35 @@ from .forms import StaffAddForm, StaffUpdateForm
 from .middleware import SESSION_KEY
 from .models import AuditEvent, Membership
 from .permissions import require_perm
+
+
+# Every audited object type that belongs to one patient, with the lookup(s) from it to the patient.
+# A new audited model holding patient data should be added here, or the MRN filter will miss it.
+PATIENT_LINKS = {
+    "patients.patient": ("pk",),
+    "patients.allergy": ("patient",),
+    "opd.visit": ("patient",),
+    "opd.prescription": ("visit__patient",),
+    "opd.prescriptionitem": ("prescription__visit__patient",),
+    "ipd.admission": ("patient",),
+    "ipd.medicationorder": ("admission__patient",),
+    "ipd.medicationadministration": ("order__admission__patient",),
+    "lab.laborder": ("patient",),
+    "lab.laborderitem": ("order__patient",),
+    "pharmacy.stockmovement": ("prescription_item__prescription__visit__patient", "medication_order__admission__patient"),
+    "billing.charge": ("patient",),
+    "billing.payment": ("patient",),
+    "billing.invoice": ("patient",),
+}
+
+
+def patient_events(patient):
+    """Q for audit events on any record of `patient`; one SQL subquery per object type."""
+    q = Q()
+    for label, paths in PATIENT_LINKS.items():
+        owned = apps.get_model(label).objects.filter(reduce(or_, (Q(**{p: patient.pk}) for p in paths)))
+        q |= Q(object_type=label, object_id__in=owned.annotate(key=Cast("pk", CharField())).values("key"))
+    return q
 
 
 @login_required
@@ -86,10 +119,8 @@ def staff_update(request, pk):
 
 @require_perm("audit.view")
 def audit_log(request):
-    """The current hospital's audit trail, newest first. Filters: patient MRN (the record itself
-    plus its visits and admissions), username, action prefix, local date range."""
-    from ipd.models import Admission
-    from opd.models import Visit
+    """The current hospital's audit trail, newest first. Filters: patient MRN (every audited record
+    of that patient, see PATIENT_LINKS), username, action prefix, local date range."""
     from patients.models import Patient
 
     params = {k: request.GET.get(k, "").strip() for k in ("mrn", "user", "action", "from", "to")}
@@ -113,12 +144,7 @@ def audit_log(request):
         if patient is None:
             events = events.none()
         else:
-            ids = lambda qs: [str(pk) for pk in qs.values_list("pk", flat=True)]
-            events = events.filter(
-                Q(object_type="patients.patient", object_id=str(patient.pk))
-                | Q(object_type="opd.visit", object_id__in=ids(Visit.objects.filter(patient=patient)))
-                | Q(object_type="ipd.admission", object_id__in=ids(Admission.objects.filter(patient=patient)))
-            )
+            events = events.filter(patient_events(patient))
     page = Paginator(events, 100).get_page(request.GET.get("page"))
     AuditEvent.record(request, "audit.view", request.hospital)
     return render(request, "hospitals/audit.html", {"page": page, "params": params, "patient": patient})
