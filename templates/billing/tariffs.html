@@ -9,7 +9,15 @@
     <tr><th>Item</th><th>Active</th><th>Price</th></tr>
     {% for obj, price in s.rows %}
       <tr>
-        <td>{{ obj }}</td><td>{{ obj.is_active|yesno }}</td>
+        <td>{{ obj }}</td>
+        <td>{{ obj.is_active|yesno }}
+          {% if s.kind == "service" %}
+            <form method="post">{% csrf_token %}
+              <input type="hidden" name="action" value="toggle_service"><input type="hidden" name="pk" value="{{ obj.pk }}">
+              <button type="submit">{% if obj.is_active %}Retire{% else %}Reinstate{% endif %}</button>
+            </form>
+          {% endif %}
+        </td>
         <td>
           <form method="post">{% csrf_token %}
             <input type="hidden" name="kind" value="{{ s.kind }}"><input type="hidden" name="pk" value="{{ obj.pk }}">
@@ -22,5 +30,13 @@
       <tr><td colspan="3">Nothing set up yet.</td></tr>
     {% endfor %}
   </table>
+  {% if s.kind == "service" %}
+    <h3>Add a service</h3>
+    <form method="post">{% csrf_token %}
+      <input type="hidden" name="action" value="add_service">
+      {{ service_form.as_p }}
+      <button type="submit">Add service</button>
+    </form>
+  {% endif %}
 {% endfor %}
 {% endblock %}

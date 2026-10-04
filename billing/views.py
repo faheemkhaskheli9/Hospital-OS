@@ -17,7 +17,7 @@ from opd.models import Department, Visit
 from patients.models import Patient
 from pharmacy.models import Medicine
 
-from .models import Charge, Invoice, Payment, cancel_charges, is_open_stay, statement
+from .models import Charge, Invoice, Payment, Service, cancel_charges, is_open_stay, statement
 
 # tariff kind -> (catalogue model, price field, heading)
 TARIFFS = {
@@ -25,8 +25,25 @@ TARIFFS = {
     "ward": (Ward, "bed_day_rate", "Bed rate per night, by ward"),
     "lab_test": (LabTest, "price", "Lab test prices"),
     "medicine": (Medicine, "unit_price", "Medicine price per unit"),
+    "service": (Service, "price", "Services (registration, procedures, dressings)"),
 }
 price_field = forms.DecimalField(max_digits=12, decimal_places=2, min_value=0)
+
+
+class ServiceForm(forms.ModelForm):
+    class Meta:
+        model = Service
+        fields = ["name", "price"]
+
+    def __init__(self, *args, hospital, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.hospital = hospital
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        if Service.objects.filter(hospital=self.hospital, name__iexact=name).exists():
+            raise forms.ValidationError("This service is already listed; change its price instead.")
+        return name
 
 
 @require_perm("billing.tariffs")
@@ -34,7 +51,23 @@ price_field = forms.DecimalField(max_digits=12, decimal_places=2, min_value=0)
 def tariffs(request):
     """Every chargeable item of the hospital with its current price. A price change only affects
     charges posted after it; existing charges keep the price they were posted at."""
-    if request.method == "POST":
+    service_form = ServiceForm(hospital=request.hospital)
+    if request.method == "POST" and request.POST.get("action") == "add_service":
+        service_form = ServiceForm(request.POST, hospital=request.hospital)
+        if service_form.is_valid():
+            service = service_form.save(commit=False)
+            service.hospital = request.hospital
+            service.save()
+            AuditEvent.record(request, "billing.service.add", service)
+            return redirect(f"{request.path}#service")
+    elif request.method == "POST" and request.POST.get("action") == "toggle_service":
+        # a retired service leaves the bill's picker; charges already posted keep its name and price
+        service = get_object_or_404(Service, pk=request.POST.get("pk"), hospital=request.hospital)
+        service.is_active = not service.is_active
+        service.save(update_fields=["is_active"])
+        AuditEvent.record(request, "billing.service.update", service)
+        return redirect(f"{request.path}#service")
+    elif request.method == "POST":
         kind = request.POST.get("kind")
         if kind not in TARIFFS:
             return HttpResponseBadRequest("Unknown tariff.")
@@ -52,7 +85,8 @@ def tariffs(request):
         {"kind": kind, "title": title, "rows": [(o, getattr(o, field)) for o in model.objects.filter(hospital=request.hospital)]}
         for kind, (model, field, title) in TARIFFS.items()
     ]
-    return render(request, "billing/tariffs.html", {"sections": sections})
+    return render(request, "billing/tariffs.html", {"sections": sections, "service_form": service_form},
+                  status=400 if service_form.errors else 200)
 
 
 class PaymentForm(forms.ModelForm):
@@ -90,9 +124,28 @@ def _locked_owner(request, kind, pk):
 
 
 class ServiceChargeForm(forms.Form):
-    description = forms.CharField(max_length=200, help_text="e.g. Registration fee, Dressing, ECG")
+    """A listed service brings its own name and price (the hand-typed ones are ignored), so the same
+    service is always billed at the same price. Anything not listed is described and priced by hand."""
+    service = forms.ModelChoiceField(queryset=Service.objects.none(), required=False, empty_label="Other (describe and price below)")
+    description = forms.CharField(max_length=200, required=False, help_text="e.g. Registration fee, Dressing, ECG")
     quantity = forms.IntegerField(min_value=1, max_value=1000, initial=1)
-    unit_price = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    unit_price = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False)
+
+    def __init__(self, *args, hospital, **kwargs):
+        super().__init__(*args, **kwargs)
+        # price 0 means "not charged", as for every tariff
+        self.fields["service"].queryset = Service.objects.filter(hospital=hospital, is_active=True, price__gt=0)
+
+    def clean(self):
+        data = super().clean()
+        if service := data.get("service"):
+            data["description"], data["unit_price"] = service.name, service.price
+            self.errors.pop("unit_price", None)
+        else:
+            for field in ("description", "unit_price"):
+                if data.get(field) in (None, "") and field not in self.errors:
+                    self.add_error(field, "Required unless a listed service is picked.")
+        return data
 
 
 class DiscountForm(forms.Form):
@@ -106,7 +159,7 @@ def _render_account(request, kind, owner, status=200, **forms_):
     return render(request, "billing/account.html", {
         **st, "kind": kind, "owner": owner, "patient": owner.patient, "open_stay": is_open_stay(owner),
         "invoices": owner.invoices.all(), "form": forms_.get("form") or PaymentForm(owner=owner),
-        "service_form": forms_.get("service_form") or ServiceChargeForm(), "discount_form": forms_.get("discount_form") or DiscountForm(),
+        "service_form": forms_.get("service_form") or ServiceChargeForm(hospital=request.hospital), "discount_form": forms_.get("discount_form") or DiscountForm(),
         "can_collect": has_perm(request.membership, "billing.collect"),
         "can_adjust": has_perm(request.membership, "billing.adjust"),
         "closed_visit": kind == "visit" and owner.status == Visit.Status.CANCELLED,
@@ -149,12 +202,13 @@ def _charge(request, kind, owner, source, description, quantity, unit_price):
 @require_perm("billing.collect")
 @require_POST
 def service_add(request, kind, pk):
-    """A service no module charges for (registration fee, dressing, procedure), priced by hand."""
+    """A service no module charges for (registration fee, dressing, procedure): from the hospital's
+    service list at its fixed price, or priced by hand."""
     with transaction.atomic():
         owner = _locked_owner(request, kind, pk)
         if kind == "visit" and owner.status == Visit.Status.CANCELLED:
             return HttpResponseBadRequest("This visit was cancelled.")
-        form = ServiceChargeForm(request.POST)
+        form = ServiceChargeForm(request.POST, hospital=request.hospital)
         if not form.is_valid():
             return _render_account(request, kind, owner, status=400, service_form=form)
         d = form.cleaned_data

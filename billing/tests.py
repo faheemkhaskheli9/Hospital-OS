@@ -14,7 +14,7 @@ from opd.models import Department, DoctorSchedule, Prescription, PrescriptionIte
 from patients.models import Patient
 from pharmacy.models import Batch, Medicine, StockMovement
 
-from .models import Charge, Invoice, Payment, bed_nights
+from .models import Charge, Invoice, Payment, Service, bed_nights
 
 User = get_user_model()
 Role = Membership.Role
@@ -262,6 +262,46 @@ class BillingTests(TestCase):
         self.client.force_login(self.rec.user)  # a cancelled visit takes no new services
         self.client.post(reverse("visit_status", args=[visit.pk]), {"status": "cancelled"})
         self.assertEqual(self.client.post(service, {"description": "Late", "quantity": 1, "unit_price": "5"}).status_code, 400)
+
+    def test_service_catalogue_fixes_the_price(self):
+        tariffs = reverse("billing_tariffs")
+        add = lambda name, price: self.client.post(tariffs, {"action": "add_service", "name": name, "price": price})
+        self.client.force_login(self.rec.user)
+        self.assertEqual(add("ECG", "800").status_code, 403)  # the catalogue is the admin's, like every tariff
+
+        self.client.force_login(self.admin.user)
+        self.assertRedirects(add(" ECG ", "800"), f"{tariffs}#service", fetch_redirect_response=False)
+        ecg = Service.objects.get(hospital=self.a)
+        self.assertEqual((ecg.name, ecg.price, ecg.is_active), ("ECG", Decimal("800"), True))
+        self.assertEqual(add("ecg", "900").status_code, 400)  # one price per service, names compared without case
+        self.assertEqual(add("Dressing", "-1").status_code, 400)
+        self.assertEqual(self.client.post(tariffs, {"kind": "service", "pk": ecg.pk, "price": "850"}).status_code, 302)  # inline price edit
+        b_service = Service.objects.create(hospital=self.b, name="X-ray", price=Decimal("1200"))
+        free = Service.objects.create(hospital=self.a, name="Advice", price=0)
+        page = self.client.get(tariffs)
+        self.assertContains(page, "ECG")
+        self.assertNotContains(page, "X-ray")
+        self.assertEqual(self.client.post(tariffs, {"action": "toggle_service", "pk": b_service.pk}).status_code, 404)
+
+        visit = self.book()
+        url = reverse("billing_account", args=["visit", visit.pk])
+        charge_url = reverse("billing_service_add", args=["visit", visit.pk])
+        self.assertContains(self.client.get(url), "ECG")  # rec is logged in by book()
+        # a listed service ignores a hand-typed name and price
+        self.assertEqual(self.client.post(charge_url, {"service": ecg.pk, "description": "Cheap ECG", "quantity": 2, "unit_price": "1"}).status_code, 302)
+        charge = visit.charges.get(source="service")
+        self.assertEqual((charge.description, charge.unit_price, charge.amount), ("ECG", Decimal("850"), Decimal("1700")))
+        for pk in (b_service.pk, free.pk):  # another hospital's, or priced 0 (not charged)
+            self.assertEqual(self.client.post(charge_url, {"service": pk, "quantity": 1}).status_code, 400)
+        self.assertEqual(self.client.post(charge_url, {"service": "", "quantity": 1, "unit_price": "5"}).status_code, 400)  # unlisted needs a name
+
+        self.client.force_login(self.admin.user)
+        self.client.post(tariffs, {"action": "toggle_service", "pk": ecg.pk})  # retired: off the picker, posted charge unchanged
+        self.client.force_login(self.rec.user)
+        self.assertEqual(self.client.post(charge_url, {"service": ecg.pk, "quantity": 1}).status_code, 400)
+        charge.refresh_from_db()
+        self.assertEqual(charge.unit_price, Decimal("850"))
+        self.assertEqual(AuditEvent.objects.filter(action__in=["billing.service.add", "billing.service.update"]).count(), 2)
 
     def test_cash_report_roles_tenant_scope_and_freeze(self):
         visit = self.book()

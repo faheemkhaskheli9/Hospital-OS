@@ -68,6 +68,26 @@ class Charge(models.Model):
         return -amount if self.source == self.Source.DISCOUNT else amount
 
 
+class Service(models.Model):
+    """A service no module charges for (registration fee, dressing, ECG) with the hospital's fixed price.
+    Picking it on a bill copies name and price into the charge, like every other tariff."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="services")
+    name = models.CharField(max_length=200)
+    price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["hospital", "name"], name="service_name_unique_per_hospital"),
+            models.CheckConstraint(condition=Q(price__gte=0), name="service_price_not_negative"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
 # Posting. Each runs inside the caller's transaction, so the work and its charge commit together.
 # A tariff of 0 means "not charged": no line is written.
 

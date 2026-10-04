@@ -49,7 +49,8 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   same way from `/pharmacy/ward/` and charged to the admission.
 - Billing: admins set prices on `/billing/tariffs/` (consultation fee per
   department, bed rate per night per ward, lab test prices, medicine price per
-  unit). Every module posts charges at the price of the moment: booking a visit,
+  unit, and a list of services such as registration or ECG, picked on the bill
+  at their fixed price). Every module posts charges at the price of the moment: booking a visit,
   ordering a lab test, dispensing, and bed nights at discharge (midnight census).
   Cancelling a visit or a lab test cancels its charge. Reception and billing
   staff see a patient's charges from the patient page, open each visit's or
