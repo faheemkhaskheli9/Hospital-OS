@@ -116,7 +116,9 @@ class RowLevelSecurityTests(TestCase):
             m._meta.db_table for m in apps.get_models()
             if m is not Membership and any(f.name == "hospital" and f.is_relation for f in m._meta.fields)
         }
-        self.assertEqual(tenant_tables, set(rls_migration.TENANT_TABLES))
+        covered = [*rls_migration.TENANT_TABLES, *import_module("hospitals.migrations.0004_rls_medication").TENANT_TABLES]
+        self.assertEqual(tenant_tables, set(covered))
+        self.assertEqual(len(covered), len(tenant_tables))  # no table given the policy twice
 
     @skipUnless(connection.vendor == "postgresql", "row-level security is PostgreSQL only")
     def test_policy_hides_and_rejects_other_hospitals_rows(self):

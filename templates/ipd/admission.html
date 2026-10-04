@@ -52,6 +52,51 @@
   </form>
 {% endif %}
 
+<h2>Medications (MAR)</h2>
+{{ administration_form.non_field_errors }}
+<table>
+  <tr><th>Medicine</th><th>Dose</th><th>Frequency</th><th>Instructions</th><th>Ordered</th><th>Administrations</th><th></th></tr>
+  {% for o in medication_orders %}
+    <tr{% if o.stopped_at %} style="color:#888"{% endif %}>
+      <td>{{ o.medicine }}</td>
+      <td>{{ o.dose }}</td>
+      <td>{{ o.frequency }}</td>
+      <td>{{ o.instructions }}</td>
+      <td>{{ o.ordered_at }} by {{ o.ordered_by|default:"—" }}
+        {% if o.stopped_at %}<br>Stopped {{ o.stopped_at }} by {{ o.stopped_by|default:"—" }}: {{ o.stop_reason }}{% endif %}</td>
+      <td>
+        {% for d in o.administrations.all %}{{ d.recorded_at }} · {{ d.get_status_display }}{% if d.note %} ({{ d.note }}){% endif %} · {{ d.recorded_by|default:"—" }}<br>
+        {% empty %}None yet.{% endfor %}
+      </td>
+      <td>
+        {% if not o.stopped_at %}
+          {% if can_administer %}
+            <form method="post" action="{% url 'medication_administer' o.pk %}">{% csrf_token %}
+              <select name="status">{% for value, label in administration_statuses %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
+              <input name="note" placeholder="Note (required if held/refused)" maxlength="200">
+              <button>Record dose</button>
+            </form>
+          {% endif %}
+          {% if can_stop_medication %}
+            <form method="post" action="{% url 'medication_stop' o.pk %}">{% csrf_token %}
+              <input name="reason" placeholder="Reason to stop" maxlength="200" required>
+              <button>Stop order</button>
+            </form>
+          {% endif %}
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}<tr><td colspan="7">No medication orders.</td></tr>{% endfor %}
+</table>
+
+{% if med_order_form %}
+  <h3>Order medication</h3>
+  <form method="post" action="{% url 'medication_order' a.pk %}">{% csrf_token %}
+    {{ med_order_form.as_p }}
+    <button>Order medication</button>
+  </form>
+{% endif %}
+
 {% include "lab/_orders.html" with order_url=lab_order_url %}
 
 {% if discharge_form %}

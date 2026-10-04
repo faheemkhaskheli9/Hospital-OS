@@ -11,8 +11,11 @@ from hospitals.permissions import has_perm, require_perm
 
 from patients.models import Patient
 
-from .forms import AdmissionForm, BedsForm, BedStatusForm, DischargeForm, NursingEntryForm, RoomForm, TransferForm, WardForm
-from .models import Admission, Bed, Room, Transfer, Ward
+from .forms import (
+    AdministrationForm, AdmissionForm, BedsForm, BedStatusForm, DischargeForm, MedicationOrderForm, NursingEntryForm, RoomForm,
+    TransferForm, WardForm,
+)
+from .models import Admission, Bed, MedicationAdministration, MedicationOrder, Room, Transfer, Ward
 
 
 @require_perm("ipd.setup")
@@ -144,6 +147,12 @@ def _render_admission(request, admission, status=200, **forms):
         "transfer_form": TransferForm(hospital=request.hospital) if can("ipd.transfer") else None,
         "chart_form": NursingEntryForm() if can("ipd.chart") else None,
         "discharge_form": DischargeForm() if can("ipd.discharge") else None,
+        "medication_orders": admission.medication_orders.select_related("medicine", "ordered_by", "stopped_by")
+                                      .prefetch_related("administrations__recorded_by"),
+        "med_order_form": MedicationOrderForm(hospital=request.hospital) if can("ipd.med_order") else None,
+        "can_stop_medication": can("ipd.med_order"),
+        "can_administer": can("ipd.mar"),
+        "administration_statuses": MedicationAdministration.Status.choices,
         "lab_orders": admission.lab_orders.prefetch_related("items__test"),
         "lab_order_url": reverse("lab_order_admission", args=[admission.pk]) if can("lab.order") else "",
         **forms,
@@ -172,6 +181,70 @@ def admission_chart(request, pk):
     entry.save()
     AuditEvent.record(request, "ipd.nursing.add", admission)
     return redirect("admission_detail", admission.pk)
+
+
+@require_perm("ipd.med_order")
+@require_POST
+def medication_order(request, pk):
+    """A doctor orders a catalogue medicine for an open stay; nurses give doses against it."""
+    admission = _admission(request, pk)
+    form = MedicationOrderForm(request.POST, hospital=request.hospital)
+    if admission.discharged_at:
+        return HttpResponseBadRequest("This patient is discharged; no new medication orders.")
+    if not form.is_valid():
+        return _render_admission(request, admission, status=400, med_order_form=form)
+    with transaction.atomic():
+        if Admission.objects.select_for_update().get(pk=admission.pk).discharged_at:  # vs. a concurrent discharge
+            return HttpResponseBadRequest("This patient is discharged; no new medication orders.")
+        order = form.save(commit=False)
+        order.hospital, order.admission, order.ordered_by = request.hospital, admission, request.user
+        order.save()
+        AuditEvent.record(request, "ipd.medication.order", order)
+    return redirect("admission_detail", admission.pk)
+
+
+def _locked_active_order(request, pk):
+    """The order row, locked, if it is this hospital's and still running; else an HTTP error."""
+    order = get_object_or_404(MedicationOrder.objects.select_for_update(of=("self",)).select_related("admission"),
+                              pk=pk, hospital=request.hospital)
+    if order.stopped_at or order.admission.discharged_at:
+        return order, HttpResponseBadRequest("This medication order is stopped or the patient is discharged.")
+    return order, None
+
+
+@require_perm("ipd.med_order")
+@require_POST
+def medication_stop(request, pk):
+    reason = request.POST.get("reason", "").strip()
+    with transaction.atomic():
+        order, error = _locked_active_order(request, pk)
+        if error:
+            return error
+        if not reason:
+            return HttpResponseBadRequest("A reason is required to stop a medication order.")
+        order.stopped_by, order.stopped_at, order.stop_reason = request.user, timezone.now(), reason[:200]
+        order.save(update_fields=MedicationOrder.STOP_FIELDS)
+        AuditEvent.record(request, "ipd.medication.stop", order)
+    return redirect("admission_detail", order.admission_id)
+
+
+@require_perm("ipd.mar")
+@require_POST
+def medication_administer(request, pk):
+    """A nurse records a dose given, held or refused (one MAR line). The order row is locked so a
+    dose is never recorded against an order stopped a moment earlier."""
+    form = AdministrationForm(request.POST)
+    with transaction.atomic():
+        order, error = _locked_active_order(request, pk)
+        if error:
+            return error
+        if not form.is_valid():
+            return _render_admission(request, _admission(request, order.admission_id), status=400, administration_form=form)
+        dose = form.save(commit=False)
+        dose.hospital, dose.order, dose.recorded_by = request.hospital, order, request.user
+        dose.save()
+        AuditEvent.record(request, "ipd.medication.administer", dose)
+    return redirect("admission_detail", order.admission_id)
 
 
 @require_perm("ipd.transfer")

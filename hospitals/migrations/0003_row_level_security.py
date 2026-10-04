@@ -9,7 +9,7 @@ hospital bound. No-op on SQLite.
 
 from django.db import migrations
 
-# A new tenant model needs its table added here, in a new migration (hospitals.tests checks).
+# A new tenant model's table goes in a new migration's TENANT_TABLES that calls `policies()` (hospitals.tests checks).
 TENANT_TABLES = [
     "hospitals_auditevent",
     "patients_patient",
@@ -23,26 +23,30 @@ TENANT_TABLES = [
 SETTING = "NULLIF(current_setting('app.hospital_id', true), '')"
 
 
-def enable(apps, schema_editor):
-    if schema_editor.connection.vendor != "postgresql":
-        return
-    for table in TENANT_TABLES:
-        schema_editor.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
-        # FORCE: also applies to the table owner, which is usually the app's own role.
-        schema_editor.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
-        schema_editor.execute(
-            f"CREATE POLICY tenant_isolation ON {table} "
-            f"USING ({SETTING} IS NULL OR hospital_id = {SETTING}::bigint)"
-        )
+def policies(tables):
+    """The RunPython operation that adds the policy to `tables`; later migrations reuse it for new tables."""
 
+    def enable(apps, schema_editor):
+        if schema_editor.connection.vendor != "postgresql":
+            return
+        for table in tables:
+            schema_editor.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+            # FORCE: also applies to the table owner, which is usually the app's own role.
+            schema_editor.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+            schema_editor.execute(
+                f"CREATE POLICY tenant_isolation ON {table} "
+                f"USING ({SETTING} IS NULL OR hospital_id = {SETTING}::bigint)"
+            )
 
-def disable(apps, schema_editor):
-    if schema_editor.connection.vendor != "postgresql":
-        return
-    for table in TENANT_TABLES:
-        schema_editor.execute(f"DROP POLICY tenant_isolation ON {table}")
-        schema_editor.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
-        schema_editor.execute(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY")
+    def disable(apps, schema_editor):
+        if schema_editor.connection.vendor != "postgresql":
+            return
+        for table in tables:
+            schema_editor.execute(f"DROP POLICY tenant_isolation ON {table}")
+            schema_editor.execute(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY")
+            schema_editor.execute(f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY")
+
+    return migrations.RunPython(enable, disable)
 
 
 class Migration(migrations.Migration):
@@ -57,4 +61,4 @@ class Migration(migrations.Migration):
         ('billing', '0002_invoices_payments'),
     ]
 
-    operations = [migrations.RunPython(enable, disable)]
+    operations = [policies(TENANT_TABLES)]

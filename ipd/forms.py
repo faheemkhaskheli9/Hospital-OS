@@ -1,8 +1,9 @@
 from django import forms
 
 from hospitals.models import Membership
+from pharmacy.models import Medicine
 
-from .models import Admission, Bed, NursingEntry, Room, Ward
+from .models import Admission, Bed, MedicationAdministration, MedicationOrder, NursingEntry, Room, Ward
 
 
 class WardForm(forms.ModelForm):
@@ -115,6 +116,28 @@ class NursingEntryForm(forms.ModelForm):
         data = super().clean()
         if not self.errors and all(data.get(f) in (None, "") for f in self.Meta.fields):
             raise forms.ValidationError("Record at least one vital sign or a note.")
+        return data
+
+
+class MedicationOrderForm(forms.ModelForm):
+    class Meta:
+        model = MedicationOrder
+        fields = ["medicine", "dose", "frequency", "instructions"]
+
+    def __init__(self, *args, hospital, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["medicine"].queryset = Medicine.objects.filter(hospital=hospital, is_active=True)
+
+
+class AdministrationForm(forms.ModelForm):
+    class Meta:
+        model = MedicationAdministration
+        fields = ["status", "note"]
+
+    def clean(self):
+        data = super().clean()
+        if data.get("status") in ("held", "refused") and not data.get("note", "").strip():
+            raise forms.ValidationError("Say why the dose was held or refused.")
         return data
 
 

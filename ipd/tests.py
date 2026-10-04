@@ -5,8 +5,9 @@ from django.urls import reverse
 
 from hospitals.models import AuditEvent, Hospital, Membership
 from patients.models import Patient
+from pharmacy.models import Medicine
 
-from .models import Admission, Bed, Room, Ward
+from .models import Admission, Bed, MedicationOrder, Room, Ward
 
 User = get_user_model()
 Role = Membership.Role
@@ -262,3 +263,76 @@ class AdmissionTests(TestCase):
         self.assertEqual(self.client.post(url, {"note": "late"}).status_code, 400)  # chart closed
         self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "Save chart entry")
         self.assertEqual(stay.nursing_entries.count(), 2)
+
+    def test_medication_orders_and_mar(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        detail = reverse("admission_detail", args=[stay.pk])
+        order_url = reverse("medication_order", args=[stay.pk])
+        ceftri = Medicine.objects.create(hospital=self.a, name="Ceftriaxone", strength="1 g", form="injection")
+        retired = Medicine.objects.create(hospital=self.a, name="Old", form="tablet", is_active=False)
+        foreign = Medicine.objects.create(hospital=self.b, name="Ceftriaxone", strength="1 g", form="injection")
+        order_data = {"medicine": ceftri.pk, "dose": "1 g IV", "frequency": "BD", "instructions": "over 30 min"}
+        self.assertEqual(self.client.post(order_url, order_data).status_code, 403)  # receptionist
+        self.client.force_login(self.nurse.user)
+        self.assertEqual(self.client.post(order_url, order_data).status_code, 403)  # nurses give, doctors order
+
+        self.client.force_login(self.doc.user)
+        self.assertRedirects(self.client.post(order_url, order_data), detail)
+        for medicine in (retired, foreign):
+            self.assertContains(self.client.post(order_url, {**order_data, "medicine": medicine.pk}), "valid choice", status_code=400)
+        order = MedicationOrder.objects.get()
+        self.assertEqual((order.hospital, order.ordered_by, order.frequency), (self.a, self.doc.user, "BD"))
+        give = reverse("medication_administer", args=[order.pk])
+        self.assertEqual(self.client.post(give, {"status": "given"}).status_code, 403)  # doctor
+
+        self.client.force_login(self.nurse.user)
+        page = self.client.get(detail)
+        self.assertContains(page, "Ceftriaxone 1 g Injection")
+        self.assertContains(page, "Record dose")
+        self.assertNotContains(page, "Stop order")
+        self.assertRedirects(self.client.post(give, {"status": "given"}), detail)
+        self.assertContains(self.client.post(give, {"status": "refused"}), "held or refused", status_code=400)
+        self.client.post(give, {"status": "held", "note": "NPO for surgery"})
+        doses = list(order.administrations.all())  # newest first
+        self.assertEqual([(d.status, d.recorded_by, d.hospital) for d in doses],
+                         [("held", self.nurse.user, self.a), ("given", self.nurse.user, self.a)])
+        self.assertContains(self.client.get(detail), "NPO for surgery")
+        with self.assertRaises(ValueError):
+            doses[0].save()
+        with self.assertRaises(ValueError):
+            doses[0].delete()
+
+        self.client.force_login(self.b_doc.user)
+        self.assertEqual(self.client.post(reverse("medication_stop", args=[order.pk]), {"reason": "x"}).status_code, 404)
+        self.assertEqual(self.client.post(order_url, order_data).status_code, 404)
+
+        self.client.force_login(self.doc.user)
+        stop = reverse("medication_stop", args=[order.pk])
+        self.assertEqual(self.client.post(stop, {"reason": " "}).status_code, 400)
+        self.assertRedirects(self.client.post(stop, {"reason": "Switched to oral"}), detail)
+        self.assertEqual(self.client.post(stop, {"reason": "again"}).status_code, 400)  # already stopped
+        order.refresh_from_db()
+        self.assertEqual((order.stopped_by, order.stop_reason), (self.doc.user, "Switched to oral"))
+        order.dose = "2 g"
+        with self.assertRaises(ValueError):
+            order.save()
+        with self.assertRaises(ValueError):
+            order.delete()
+        self.client.force_login(self.nurse.user)
+        self.assertEqual(self.client.post(give, {"status": "given"}).status_code, 400)  # stopped order
+        self.assertNotContains(self.client.get(detail), "Record dose")
+
+        self.client.force_login(self.doc.user)
+        self.client.post(order_url, {**order_data, "frequency": "TDS"})
+        self.client.post(reverse("admission_discharge", args=[stay.pk]), {"outcome": "recovered", "final_diagnosis": "Sepsis"})
+        self.assertEqual(self.client.post(order_url, order_data).status_code, 400)  # discharged
+        open_order = MedicationOrder.objects.get(stopped_at__isnull=True)
+        self.client.force_login(self.nurse.user)
+        self.assertEqual(self.client.post(reverse("medication_administer", args=[open_order.pk]), {"status": "given"}).status_code, 400)
+        self.assertEqual(MedicationOrder.objects.count(), 2)
+        self.assertEqual(order.administrations.count(), 2)
+        counts = {action: AuditEvent.objects.filter(action=action).count()
+                  for action in ("ipd.medication.order", "ipd.medication.administer", "ipd.medication.stop")}
+        self.assertEqual(counts, {"ipd.medication.order": 2, "ipd.medication.administer": 2, "ipd.medication.stop": 1})

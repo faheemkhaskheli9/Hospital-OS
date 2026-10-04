@@ -3,7 +3,7 @@ from django.core.validators import MinValueValidator
 from django.db import models
 
 from hospitals.models import Hospital, Membership
-from opd.models import Vitals
+from opd.models import PrescriptionItem, Vitals
 
 
 class Ward(models.Model):
@@ -145,3 +145,63 @@ class NursingEntry(Vitals):
 
     def delete(self, *args, **kwargs):
         raise ValueError("Nursing chart entries are append-only.")
+
+
+class MedicationOrder(models.Model):
+    """A doctor's inpatient medication order: a catalogue medicine, dose and frequency. Nurses record each
+    dose against it (`MedicationAdministration`, the MAR). Never edited or deleted: a wrong or finished
+    order is stopped with a reason and, if needed, a new one written."""
+
+    STOP_FIELDS = ["stopped_by", "stopped_at", "stop_reason"]
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="+")
+    admission = models.ForeignKey(Admission, on_delete=models.PROTECT, related_name="medication_orders")
+    medicine = models.ForeignKey("pharmacy.Medicine", on_delete=models.PROTECT, related_name="+")
+    dose = models.CharField(max_length=60, help_text="e.g. 500 mg, 1 tab, 5 ml")
+    frequency = models.CharField(max_length=4, choices=PrescriptionItem.Frequency.choices)
+    instructions = models.CharField(max_length=200, blank=True, help_text="e.g. IV over 30 min, after meals")
+    ordered_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    ordered_at = models.DateTimeField(auto_now_add=True)
+    stopped_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    stopped_at = models.DateTimeField(null=True, blank=True)
+    stop_reason = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["pk"]
+
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        if self.pk is not None and not (fields and set(fields) <= set(self.STOP_FIELDS)):
+            raise ValueError("A medication order is only ever stopped, never edited.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Medication orders are never deleted.")
+
+
+class MedicationAdministration(models.Model):
+    """One line of the MAR: a dose given, held or refused against an order. Append-only;
+    a mistake is put right by a later line whose note says so."""
+
+    class Status(models.TextChoices):
+        GIVEN = "given", "Given"
+        HELD = "held", "Held"
+        REFUSED = "refused", "Refused by patient"
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="+")
+    order = models.ForeignKey(MedicationOrder, on_delete=models.PROTECT, related_name="administrations")
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.GIVEN)
+    note = models.CharField(max_length=200, blank=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    recorded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-pk"]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError("Medication administrations are append-only.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Medication administrations are append-only.")

@@ -27,6 +27,10 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   nurses or doctors move a patient to another bed, and a doctor discharges with
   a printable discharge summary. One open stay per patient and per bed is
   enforced by the database.
+- Inpatient medications: doctors order catalogue medicines (dose, frequency)
+  on the admission page and stop them with a reason; nurses record each dose
+  as given, held or refused, building an append-only medication
+  administration record (MAR).
 - Lab: admins keep the hospital's test catalogue (`/lab/setup/`) — code, sample
   type, unit and a reference range or reference text per test. Doctors order
   tests from a consultation or an admission; nurses and lab techs move each
