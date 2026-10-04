@@ -17,7 +17,7 @@ from .forms import (
     AdministrationForm, AdmissionForm, BedsForm, BedStatusForm, DischargeForm, MedicationOrderForm, NursingEntryForm, RoomForm,
     TransferForm, WardForm,
 )
-from .models import Admission, Bed, MedicationAdministration, MedicationOrder, Room, Transfer, Ward
+from .models import Admission, Bed, MedicationAdministration, MedicationOrder, Room, Transfer, Ward, orders_needing_allergy_review
 
 
 @require_perm("ipd.setup")
@@ -160,6 +160,15 @@ def _render_admission(request, admission, status=200, **forms):
         "lab_order_url": reverse("lab_order_admission", args=[admission.pk]) if can("lab.order") else "",
         **forms,
     }, status=status)
+
+
+@require_perm("ipd.med_order")
+def allergy_review(request):
+    """Running orders whose patient had a matching allergy recorded after the order was written, oldest order first."""
+    orders = orders_needing_allergy_review(request.hospital).select_related(
+        "admission__patient", "admission__bed__room__ward", "medicine", "ordered_by",
+    ).order_by("ordered_at")
+    return render(request, "ipd/allergy_review.html", {"orders": orders})
 
 
 @require_perm("consultation.view")

@@ -23,6 +23,7 @@
         {% if request.membership.role in "admin receptionist doctor nurse" %}· <a href="{% url 'opd_queue' %}">OPD queue</a> · <a href="{% url 'ipd_board' %}">Bed board</a>{% endif %}
         {% if request.membership.role in "nurse lab_tech" %}· <a href="{% url 'lab_worklist' %}">Lab worklist</a>{% endif %}
         {% if show_critical %}· <a href="{% url 'lab_critical' %}"{% if critical_count %} style="color:#b00020;font-weight:bold"{% endif %}>Critical results{% if critical_count %} ({{ critical_count }}){% endif %}</a>{% endif %}
+        {% if show_allergy_review %}· <a href="{% url 'allergy_review' %}"{% if allergy_review_count %} style="color:#b00020;font-weight:bold"{% endif %}>Allergy review{% if allergy_review_count %} ({{ allergy_review_count }}){% endif %}</a>{% endif %}
         {% if request.membership.role in "admin pharmacist" %}· <a href="{% url 'pharmacy_medicines' %}">Pharmacy</a>{% endif %}
         {% if request.membership.role in "admin billing" %}· <a href="{% url 'billing_cash_report' %}">Cash report</a> · <a href="{% url 'billing_reports' %}">Reports</a>{% endif %}
         {% if request.membership.role == "pharmacist" %}· <a href="{% url 'pharmacy_dispense_queue' %}">Dispense</a> · <a href="{% url 'pharmacy_ward_queue' %}">Ward medicines</a>{% endif %}

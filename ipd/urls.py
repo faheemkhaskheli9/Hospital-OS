@@ -12,6 +12,7 @@ urlpatterns = [
     path("admissions/<int:pk>/transfer/", views.admission_transfer, name="admission_transfer"),
     path("admissions/<int:pk>/chart/", views.admission_chart, name="admission_chart"),
     path("admissions/<int:pk>/medications/", views.medication_order, name="medication_order"),
+    path("medications/allergy-review/", views.allergy_review, name="allergy_review"),
     path("medications/<int:pk>/stop/", views.medication_stop, name="medication_stop"),
     path("medications/<int:pk>/administer/", views.medication_administer, name="medication_administer"),
     path("admissions/<int:pk>/discharge/", views.admission_discharge, name="admission_discharge"),

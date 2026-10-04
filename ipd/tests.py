@@ -310,6 +310,37 @@ class AdmissionTests(TestCase):
         self.assertEqual(dose.status, "given")
         self.assertEqual(list(AuditEvent.objects.filter(action="ipd.mar.allergy_override").values_list("object_id", flat=True)), [str(dose.pk)])
 
+    def test_allergy_review_list_and_header_count(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        med = Medicine.objects.create(hospital=self.a, name="Ceftriaxone", strength="1 g", form="injection")
+        order = MedicationOrder.objects.create(hospital=self.a, admission=stay, medicine=med, dose="1 g", frequency="BD")
+        MedicationOrder.objects.filter(pk=order.pk).update(ordered_at=timezone.now() - timedelta(minutes=1))
+        Allergy.objects.create(hospital=self.a, patient=self.p1, substance="c%")  # LIKE wildcards are literal, as in Python
+        review = reverse("allergy_review")
+        self.client.force_login(self.doc.user)
+        self.assertNotContains(self.client.get(review), "Allergy review (")
+        self.assertContains(self.client.get(review), "No running orders need an allergy review")
+
+        allergy = Allergy.objects.create(hospital=self.a, patient=self.p1, substance="CEFTRI", reaction="rash")
+        page = self.client.get(review)
+        self.assertContains(page, "Allergy review (1)")
+        self.assertContains(page, "Pat 1")
+        self.assertContains(page, "CEFTRI (rash)")
+        self.client.force_login(self.nurse.user)
+        self.assertEqual(self.client.get(review).status_code, 403)  # doctors stop orders
+        self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "Allergy review")
+        self.client.force_login(self.b_doc.user)
+        self.assertNotContains(self.client.get(review), "Pat 1")
+
+        self.client.force_login(self.doc.user)
+        Allergy.objects.filter(pk=allergy.pk).update(removed_at=timezone.now())
+        self.assertNotContains(self.client.get(review), "Allergy review (")
+        Allergy.objects.filter(pk=allergy.pk).update(removed_at=None)
+        self.client.post(reverse("medication_stop", args=[order.pk]), {"reason": "Allergy"})
+        self.assertNotContains(self.client.get(review), "Allergy review (")
+
     def test_medication_orders_and_mar(self):
         self.client.force_login(self.rec.user)
         self.admit(self.p1, self.bed1)

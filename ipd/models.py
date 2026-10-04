@@ -1,9 +1,12 @@
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models import Exists, F, OuterRef
+from django.db.models.lookups import IContains
 
 from hospitals.models import Hospital, Membership
 from opd.models import PrescriptionItem, Vitals
+from patients.models import Allergy
 
 
 class Ward(models.Model):
@@ -182,6 +185,18 @@ class MedicationOrder(models.Model):
         """Active allergies matching this medicine that were recorded after the order was written. The
         doctor was never warned about these; older ones were warned (and any override audited) at ordering."""
         return [a for a in self.admission.patient.allergy_matches(self.medicine.name) if a.recorded_at > self.ordered_at]
+
+
+def orders_needing_allergy_review(hospital):
+    """Running orders of open stays with a `new_allergy_matches` hit, as one SQL query (same substring
+    rule) for the doctors' header count and review list. Stopping the order clears it."""
+    newer = Allergy.objects.filter(
+        IContains(OuterRef("medicine__name"), F("substance")),
+        patient=OuterRef("admission__patient"), removed_at__isnull=True, recorded_at__gt=OuterRef("ordered_at"),
+    )
+    return MedicationOrder.objects.filter(
+        Exists(newer), hospital=hospital, stopped_at__isnull=True, admission__discharged_at__isnull=True,
+    )
 
 
 class MedicationAdministration(models.Model):
