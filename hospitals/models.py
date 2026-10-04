@@ -12,6 +12,7 @@ class Hospital(models.Model):
         validators=[RegexValidator(r"^[A-Z0-9]+$", "Use upper-case letters and digits only.")],
     )
     next_mrn = models.PositiveIntegerField(default=1, editable=False)
+    currency = models.CharField(max_length=3, default="PKR", help_text="ISO code shown on charges and bills.")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

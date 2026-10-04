@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
+from billing.models import cancel_charges, charge_visit
 from hospitals.models import AuditEvent, Membership
 from hospitals.permissions import has_perm, require_perm
 from patients.models import Patient
@@ -36,6 +37,7 @@ def visit_book(request, patient_pk):
                 # cancelled tokens are not reused, so a printed slip never matches two patients
                 visit.token = (same_day.aggregate(n=Max("token"))["n"] or 0) + 1
                 visit.save()
+                charge_visit(visit, request.user)
                 AuditEvent.record(request, "opd.visit.add", visit)
                 return redirect("opd_queue")
     return render(request, "opd/book.html", {"form": form, "patient": patient})
@@ -62,9 +64,12 @@ def visit_status(request, pk):
         return HttpResponseBadRequest("Only a waiting visit can be marked seen or cancelled.")
     if request.membership.role == Membership.Role.DOCTOR and visit.schedule.doctor_id != request.membership.pk:
         raise PermissionDenied
-    visit.status = new
-    visit.save(update_fields=["status"])
-    AuditEvent.record(request, f"opd.visit.{new}", visit)
+    with transaction.atomic():
+        visit.status = new
+        visit.save(update_fields=["status"])
+        if new == Visit.Status.CANCELLED:
+            cancel_charges(visit.charges.filter(source="consultation"), request.user, "Visit cancelled")
+        AuditEvent.record(request, f"opd.visit.{new}", visit)
     return redirect("opd_queue")
 
 

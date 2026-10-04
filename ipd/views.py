@@ -5,6 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
+from billing.models import charge_bed_nights
 from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
 
@@ -211,6 +212,7 @@ def admission_discharge(request, pk):
         admission.discharged_by, admission.discharged_at = request.user, timezone.now()
         admission.save(update_fields=Admission.DISCHARGE_FIELDS)
         Bed.objects.filter(pk=admission.bed_id).update(status=Bed.Status.CLEANING)
+        charge_bed_nights(admission, request.user)
         AuditEvent.record(request, "ipd.admission.discharge", admission)
     return redirect("discharge_summary", admission.pk)
 

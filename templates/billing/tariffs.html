@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Tariffs{% endblock %}
+{% block content %}
+<h1>Tariffs</h1>
+<p>Prices in {{ request.hospital.currency }}. 0 means not charged. A new price applies to charges posted from now on; earlier charges keep their price.</p>
+{% for s in sections %}
+  <h2 id="{{ s.kind }}">{{ s.title }}</h2>
+  <table>
+    <tr><th>Item</th><th>Active</th><th>Price</th></tr>
+    {% for obj, price in s.rows %}
+      <tr>
+        <td>{{ obj }}</td><td>{{ obj.is_active|yesno }}</td>
+        <td>
+          <form method="post">{% csrf_token %}
+            <input type="hidden" name="kind" value="{{ s.kind }}"><input type="hidden" name="pk" value="{{ obj.pk }}">
+            <input type="number" name="price" value="{{ price }}" min="0" step="0.01" required aria-label="Price of {{ obj }}">
+            <button type="submit">Save</button>
+          </form>
+        </td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="3">Nothing set up yet.</td></tr>
+    {% endfor %}
+  </table>
+{% endfor %}
+{% endblock %}

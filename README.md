@@ -41,6 +41,12 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   prescriptions from `/pharmacy/dispense/`: each line is matched to a
   catalogue medicine and stock is taken from the earliest-expiring usable
   batches.
+- Billing: admins set prices on `/billing/tariffs/` (consultation fee per
+  department, bed rate per night per ward, lab test prices, medicine price per
+  unit). Every module posts charges at the price of the moment: booking a visit,
+  ordering a lab test, dispensing, and bed nights at discharge (midnight census).
+  Cancelling a visit or a lab test cancels its charge. Reception and billing
+  staff see a patient's charges from the patient page.
 
 ## Run locally
 ```bash

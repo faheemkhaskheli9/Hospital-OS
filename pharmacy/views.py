@@ -8,6 +8,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from billing.models import charge_dispensing
 from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
 from opd.models import Prescription
@@ -175,6 +176,7 @@ def dispense(request, pk):
                 if take > 0:
                     movement = StockMovement.objects.create(hospital=request.hospital, batch=batch, kind=Kind.DISPENSED, quantity=-take,
                                                             prescription_item=item, reason=f"Rx #{rx.pk}", created_by=request.user)
+                    charge_dispensing(movement, medicine, request.user)
                     AuditEvent.record(request, "pharmacy.stock.dispense", movement)
                     remaining -= take
             return redirect("pharmacy_dispense", rx.pk)

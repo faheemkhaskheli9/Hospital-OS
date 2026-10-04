@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 
 from hospitals.models import Hospital, Membership
@@ -9,6 +10,8 @@ class Ward(models.Model):
     hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="wards")
     name = models.CharField(max_length=100)
     is_active = models.BooleanField(default=True)
+    # tariff per night (midnight census), set on /billing/tariffs/; 0 = not charged
+    bed_day_rate = models.DecimalField(max_digits=12, decimal_places=2, default=0, validators=[MinValueValidator(0)])
 
     class Meta:
         ordering = ["name"]

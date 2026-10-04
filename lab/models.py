@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
 
@@ -29,6 +30,8 @@ class LabTest(models.Model):
     ref_text = models.CharField("reference (text)", max_length=100, blank=True,
                                 help_text="For tests without a numeric range, e.g. Negative.")
     is_active = models.BooleanField(default=True)
+    # tariff, set on /billing/tariffs/; 0 = not charged
+    price = models.DecimalField(max_digits=12, decimal_places=2, default=0, validators=[MinValueValidator(0)])
 
     class Meta:
         ordering = ["code"]

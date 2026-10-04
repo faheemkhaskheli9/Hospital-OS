@@ -69,4 +69,5 @@ def patient_detail(request, pk):
         "can_view_notes": has_perm(request.membership, "consultation.view"),
         "admissions": patient.admissions.select_related("bed__room__ward"),
         "can_admit": has_perm(request.membership, "ipd.admit"),
+        "can_bill": has_perm(request.membership, "billing.view"),
     })

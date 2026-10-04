@@ -6,6 +6,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
+from billing.models import Charge, cancel_charges, charge_lab_order
 from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
 from ipd.models import Admission
@@ -78,6 +79,7 @@ def order(request, pk, source):
             lab_order = LabOrder.objects.create(hospital=request.hospital, patient=patient, ordered_by=request.user,
                                                 clinical_note=form.cleaned_data["clinical_note"], **link)
             LabOrderItem.objects.bulk_create(LabOrderItem(order=lab_order, test=t) for t in form.cleaned_data["tests"])
+            charge_lab_order(lab_order, request.user)
             AuditEvent.record(request, "lab.order.add", lab_order)
         return redirect(*back)
     return render(request, "lab/order.html", {"form": form, "patient": patient, "back": back})
@@ -160,6 +162,7 @@ def item_cancel(request, pk):
             return HttpResponseBadRequest("Only a test not yet reported can be cancelled, and a reason is required.")
         item.status, item.cancelled_by, item.cancelled_at, item.cancel_reason = Status.CANCELLED, request.user, timezone.now(), reason
         item.save(update_fields=["status", "cancelled_by", "cancelled_at", "cancel_reason"])
+        cancel_charges(Charge.objects.filter(lab_item=item), request.user, f"Lab test cancelled: {reason}")
         AuditEvent.record(request, "lab.order_item.cancel", item)
     return redirect("lab_report", item.order_id)
 

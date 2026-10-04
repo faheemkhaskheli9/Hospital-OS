@@ -24,6 +24,7 @@ INSTALLED_APPS = [
     "ipd",
     "lab",
     "pharmacy",
+    "billing",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

@@ -10,6 +10,7 @@
   <tr><th>Address</th><td>{{ patient.address|default:"—"|linebreaksbr }}</td></tr>
   <tr><th>Registered</th><td>{{ patient.registered_at }} by {{ patient.registered_by|default:"—" }}</td></tr>
 </table>
+{% if can_bill %}<p><a href="{% url 'patient_charges' patient.pk %}">Charges</a></p>{% endif %}
 
 <h2>OPD visits</h2>
 {% if can_book %}<p><a href="{% url 'visit_book' patient.pk %}">Book appointment / walk-in token</a></p>{% endif %}

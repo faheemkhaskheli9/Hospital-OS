@@ -11,6 +11,8 @@ class Department(models.Model):
     hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="departments")
     name = models.CharField(max_length=100)
     is_active = models.BooleanField(default=True)
+    # tariff, set on /billing/tariffs/; 0 = not charged
+    consultation_fee = models.DecimalField(max_digits=12, decimal_places=2, default=0, validators=[MinValueValidator(0)])
 
     class Meta:
         ordering = ["name"]

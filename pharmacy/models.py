@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q, Sum
 from django.db.models.functions import Coalesce
@@ -32,6 +33,8 @@ class Medicine(models.Model):
     form = models.CharField(max_length=10, choices=Form.choices)
     reorder_level = models.PositiveIntegerField(default=0, help_text="Flag as low stock at or below this many usable units.")
     is_active = models.BooleanField(default=True)
+    # tariff per unit dispensed, set on /billing/tariffs/; 0 = not charged
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2, default=0, validators=[MinValueValidator(0)])
 
     class Meta:
         ordering = ["name", "strength"]

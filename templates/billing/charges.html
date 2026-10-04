@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Charges · {{ patient.mrn }}{% endblock %}
+{% block content %}
+<h1>Charges <small>{{ patient.full_name }} · {{ patient.mrn }}</small></h1>
+<table>
+  <tr><th>Posted</th><th>For</th><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th><th>By</th></tr>
+  {% for c in charges %}
+    <tr{% if c.cancelled_at %} style="color:#888"{% endif %}>
+      <td>{{ c.created_at|date:"d M Y H:i" }}</td>
+      <td>{% if c.visit %}OPD {{ c.visit.date }} token {{ c.visit.token }}{% else %}Admission {{ c.admission.admitted_at|date:"d M Y" }}{% endif %}</td>
+      <td>{{ c.get_source_display }} · {{ c.description }}{% if c.cancelled_at %}<br><strong>Cancelled</strong> {{ c.cancelled_at|date:"d M Y H:i" }}: {{ c.cancel_reason }}{% endif %}</td>
+      <td>{{ c.quantity }}</td><td>{{ c.unit_price }}</td><td>{% if c.cancelled_at %}<s>{{ c.amount }}</s>{% else %}{{ c.amount }}{% endif %}</td>
+      <td>{{ c.created_by|default:"—" }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="7">No charges.</td></tr>
+  {% endfor %}
+  <tr><th colspan="5">Total (excluding cancelled)</th><th>{{ request.hospital.currency }} {{ total }}</th><th></th></tr>
+</table>
+<p>Bed nights are posted at discharge. <a href="{% url 'patient_detail' patient.pk %}">Back to patient</a></p>
+{% endblock %}

@@ -1,0 +1,148 @@
+from datetime import datetime, time, timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from hospitals.models import AuditEvent, Hospital, Membership
+from ipd.models import Admission, Bed, Room, Transfer, Ward
+from lab.models import LabTest
+from opd.models import Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
+from patients.models import Patient
+from pharmacy.models import Batch, Medicine, StockMovement
+
+from .models import Charge, bed_nights
+
+User = get_user_model()
+Role = Membership.Role
+
+
+class BillingTests(TestCase):
+    def setUp(self):
+        self.a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        self.b = Hospital.objects.create(name="Beta", mrn_prefix="B")
+        self.admin, self.rec, self.doc = (self.member(n, self.a, r) for n, r in (("boss", Role.ADMIN), ("rec", Role.RECEPTIONIST), ("doc", Role.DOCTOR)))
+        self.patient = Patient.objects.create(hospital=self.a, mrn="A-1", full_name="Pat One", sex="F")
+        self.dept = Department.objects.create(hospital=self.a, name="Medicine", consultation_fee=Decimal("1500"))
+        self.today = timezone.localdate()
+        self.sitting = DoctorSchedule.objects.create(hospital=self.a, doctor=self.doc, department=self.dept, weekday=self.today.weekday(),
+                                                     start_time=time(9), end_time=time(12))
+        self.ward = Ward.objects.create(hospital=self.a, name="General", bed_day_rate=Decimal("2000"))
+        self.icu = Ward.objects.create(hospital=self.a, name="ICU", bed_day_rate=Decimal("9000"))
+        self.bed = Bed.objects.create(hospital=self.a, room=Room.objects.create(hospital=self.a, ward=self.ward, name="R1"), label="B1")
+        self.icu_bed = Bed.objects.create(hospital=self.a, room=Room.objects.create(hospital=self.a, ward=self.icu, name="R1"), label="I1")
+        self.b_test = LabTest.objects.create(hospital=self.b, code="TSH", name="Thyroid", sample="serum", price=Decimal("900"))
+
+    def member(self, username, hospital, role):
+        user = User.objects.create_user(username, password="pw-Long-enough-1")
+        return Membership.objects.create(user=user, hospital=hospital, role=role)
+
+    def book(self):
+        self.client.force_login(self.rec.user)
+        self.client.post(reverse("visit_book", args=[self.patient.pk]),
+                         {"schedule": self.sitting.pk, "date": self.today.isoformat(), "kind": "walk_in"})
+        return Visit.objects.get(patient=self.patient)
+
+    def test_tariffs_admin_only_tenant_scoped_and_audited(self):
+        url = reverse("billing_tariffs")
+        for role in (Role.RECEPTIONIST, Role.BILLING, Role.DOCTOR, Role.PHARMACIST):
+            self.client.force_login(self.member(f"u-{role}", self.a, role).user)
+            self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.admin.user)
+        page = self.client.get(url)
+        self.assertContains(page, "ICU")
+        self.assertNotContains(page, "Thyroid")
+        self.assertRedirects(self.client.post(url, {"kind": "ward", "pk": self.icu.pk, "price": "9500.50"}), f"{url}#ward",
+                             fetch_redirect_response=False)
+        self.icu.refresh_from_db()
+        self.assertEqual(self.icu.bed_day_rate, Decimal("9500.50"))
+        self.assertTrue(AuditEvent.objects.filter(action="billing.tariff.update", object_id=str(self.icu.pk)).exists())
+        self.assertEqual(self.client.post(url, {"kind": "ward", "pk": self.icu.pk, "price": "-1"}).status_code, 400)
+        self.assertEqual(self.client.post(url, {"kind": "ward", "pk": self.icu.pk, "price": "1.234"}).status_code, 400)
+        self.assertEqual(self.client.post(url, {"kind": "bed", "pk": self.icu.pk, "price": "1"}).status_code, 400)
+        self.assertEqual(self.client.post(url, {"kind": "lab_test", "pk": self.b_test.pk, "price": "1"}).status_code, 404)
+
+    def test_opd_lab_and_pharmacy_post_charges_and_cancellations_follow(self):
+        visit = self.book()
+        fee = visit.charges.get()
+        self.assertEqual((fee.source, fee.amount, fee.patient, fee.created_by), ("consultation", Decimal("1500"), self.patient, self.rec.user))
+        self.dept.consultation_fee = Decimal("2000")  # a new tariff never reprices an existing charge
+        self.dept.save()
+        fee.refresh_from_db()
+        self.assertEqual(fee.unit_price, Decimal("1500"))
+
+        hb = LabTest.objects.create(hospital=self.a, code="HB", name="Haemoglobin", sample="blood", price=Decimal("450"))
+        free = LabTest.objects.create(hospital=self.a, code="BG", name="Blood group", sample="blood")  # price 0: not charged
+        self.client.force_login(self.doc.user)
+        self.client.post(reverse("lab_order_visit", args=[visit.pk]), {"tests": [hb.pk, free.pk]})
+        lab = Charge.objects.get(source="lab")
+        self.assertEqual((lab.visit, lab.amount, lab.lab_item.test), (visit, Decimal("450"), hb))
+        self.client.post(reverse("lab_item_cancel", args=[lab.lab_item.pk]), {"reason": "Duplicate"})
+        lab.refresh_from_db()
+        self.assertEqual((lab.cancelled_by, lab.cancel_reason), (self.doc.user, "Lab test cancelled: Duplicate"))
+
+        pharmacist = self.member("pharm", self.a, Role.PHARMACIST).user
+        pcm = Medicine.objects.create(hospital=self.a, name="Paracetamol", strength="500 mg", form="tablet", unit_price=Decimal("2.50"))
+        batch = Batch.objects.create(hospital=self.a, medicine=pcm, batch_no="P1", expiry=self.today + timedelta(days=300))
+        StockMovement.objects.create(hospital=self.a, batch=batch, kind="received", quantity=100)
+        rx = Prescription.objects.create(hospital=self.a, visit=visit, written_by=self.doc.user)
+        line = PrescriptionItem.objects.create(prescription=rx, medicine="PCM", dose="1 tab", frequency="TDS", duration_days=5)
+        self.client.force_login(pharmacist)
+        self.client.post(reverse("pharmacy_dispense", args=[rx.pk]), {"item": line.pk, "medicine": pcm.pk, "quantity": 15})
+        med = Charge.objects.get(source="pharmacy")
+        self.assertEqual((med.quantity, med.amount, med.visit, med.stock_movement.batch), (15, Decimal("37.50"), visit, batch))
+
+        self.client.force_login(self.member("cash", self.a, Role.BILLING).user)
+        page = self.client.get(reverse("patient_charges", args=[self.patient.pk]))
+        self.assertEqual(page.context["total"], Decimal("1537.50"))  # the cancelled lab test is not counted
+        self.assertContains(page, "Cancelled")
+        self.assertTrue(AuditEvent.objects.filter(action="billing.charges.view", object_id=str(self.patient.pk)).exists())
+
+        self.client.force_login(self.rec.user)
+        self.client.post(reverse("visit_status", args=[visit.pk]), {"status": "cancelled"})
+        fee.refresh_from_db()
+        self.assertEqual(fee.cancel_reason, "Visit cancelled")
+        med.refresh_from_db()
+        self.assertIsNone(med.cancelled_at)  # medicines already handed over stay charged
+
+    def test_bed_nights_by_midnight_census_posted_at_discharge(self):
+        stay = Admission.objects.create(hospital=self.a, patient=self.patient, bed=self.icu_bed, doctor=self.doc, reason="Sepsis")
+        at = lambda days_ago, hour: timezone.make_aware(datetime.combine(self.today - timedelta(days=days_ago), time(hour)))
+        Admission.objects.filter(pk=stay.pk).update(admitted_at=at(3, 10))
+        stay.refresh_from_db()
+        self.assertEqual(bed_nights(stay, until=at(3, 23)), [(self.icu, 1)])  # no midnight crossed: still one night
+        move = Transfer.objects.create(hospital=self.a, admission=stay, from_bed=self.bed, to_bed=self.icu_bed)
+        Transfer.objects.filter(pk=move.pk).update(moved_at=at(1, 15))
+        self.assertEqual(bed_nights(stay), [(self.ward, 2), (self.icu, 1)])
+
+        self.client.force_login(self.doc.user)
+        self.client.post(reverse("admission_discharge", args=[stay.pk]), {"outcome": "recovered", "final_diagnosis": "Sepsis"})
+        rows = list(stay.charges.values_list("description", "quantity", "unit_price"))
+        self.assertEqual(rows, [("Bed · General", 2, Decimal("2000")), ("Bed · ICU", 1, Decimal("9000"))])
+
+    def test_roles_tenant_scope_and_freeze(self):
+        b_patient = Patient.objects.create(hospital=self.b, mrn="B-1", full_name="Other", sex="M")
+        for role in (Role.DOCTOR, Role.NURSE, Role.PHARMACIST, Role.LAB_TECH):
+            self.client.force_login(self.member(f"u-{role}", self.a, role).user)
+            self.assertEqual(self.client.get(reverse("patient_charges", args=[self.patient.pk])).status_code, 403)
+        self.client.force_login(self.rec.user)
+        self.assertContains(self.client.get(reverse("patient_detail", args=[self.patient.pk])), "Charges")
+        self.assertEqual(self.client.get(reverse("patient_charges", args=[b_patient.pk])).status_code, 404)
+
+        fee = self.book().charges.get()
+        fee.unit_price = 0
+        with self.assertRaises(ValueError):
+            fee.save()
+        with self.assertRaises(ValueError):
+            fee.delete()
+        stay = Admission.objects.create(hospital=self.a, patient=self.patient, bed=self.bed, doctor=self.doc, reason="x")
+        for extra in ({"admission": stay}, {}):  # both or neither of visit/admission
+            with self.assertRaises(IntegrityError), transaction.atomic():
+                Charge.objects.create(hospital=self.a, patient=self.patient, source="consultation", description="x", quantity=1,
+                                      unit_price=1, **({"visit": fee.visit, **extra} if extra else {}))
+        with self.assertRaises(IntegrityError), transaction.atomic():  # one consultation fee per visit
+            Charge.objects.create(hospital=self.a, patient=self.patient, visit=fee.visit, source="consultation", description="x",
+                                  quantity=1, unit_price=1)
