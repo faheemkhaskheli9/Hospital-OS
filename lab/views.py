@@ -74,15 +74,24 @@ def order(request, pk, source):
             return HttpResponseBadRequest("This patient is discharged.")
         link, patient, back = {"admission": admission}, admission.patient, ("admission_detail", admission.pk)
     form = LabOrderForm(request.POST or None, hospital=request.hospital)
+    duplicates = []
     if form.is_bound and form.is_valid():
-        with transaction.atomic():
-            lab_order = LabOrder.objects.create(hospital=request.hospital, patient=patient, ordered_by=request.user,
-                                                clinical_note=form.cleaned_data["clinical_note"], **link)
-            LabOrderItem.objects.bulk_create(LabOrderItem(order=lab_order, test=t) for t in form.cleaned_data["tests"])
-            charge_lab_order(lab_order, request.user)
-            AuditEvent.record(request, "lab.order.add", lab_order)
-        return redirect(*back)
-    return render(request, "lab/order.html", {"form": form, "patient": patient, "back": back})
+        # The same test still open for this patient (from OPD or IPD): warn and confirm, since a
+        # repeat is sometimes intended but usually a second sample and a second charge by mistake.
+        duplicates = list(LabOrderItem.objects.filter(
+            order__patient=patient, status__in=LabOrderItem.OPEN, test__in=form.cleaned_data["tests"],
+        ).select_related("test", "order__ordered_by"))
+        if not duplicates or request.POST.get("confirm_duplicate"):
+            with transaction.atomic():
+                lab_order = LabOrder.objects.create(hospital=request.hospital, patient=patient, ordered_by=request.user,
+                                                    clinical_note=form.cleaned_data["clinical_note"], **link)
+                LabOrderItem.objects.bulk_create(LabOrderItem(order=lab_order, test=t) for t in form.cleaned_data["tests"])
+                charge_lab_order(lab_order, request.user)
+                AuditEvent.record(request, "lab.order.add", lab_order)
+                if duplicates:
+                    AuditEvent.record(request, "lab.order.duplicate_override", lab_order)
+            return redirect(*back)
+    return render(request, "lab/order.html", {"form": form, "patient": patient, "back": back, "duplicates": duplicates})
 
 
 @require_perm("lab.collect")

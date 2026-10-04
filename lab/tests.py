@@ -127,7 +127,8 @@ class LabOrderTests(TestCase):
         self.client.force_login(self.doc2.user)
         self.assertEqual(self.order_visit(self.hb).status_code, 403)  # not this sitting's doctor
         url = reverse("lab_order_admission", args=[self.stay.pk])
-        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk]}), reverse("admission_detail", args=[self.stay.pk]))
+        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk], "confirm_duplicate": "1"}),  # HB still open from OPD
+                             reverse("admission_detail", args=[self.stay.pk]))
         self.assertEqual(LabOrder.objects.get(admission=self.stay).patient, self.patient)
         self.client.force_login(self.nurse.user)
         self.assertEqual(self.client.get(url).status_code, 403)
@@ -136,6 +137,31 @@ class LabOrderTests(TestCase):
         self.assertEqual(self.client.post(url, {"tests": [self.hb.pk]}).status_code, 400)
         with self.assertRaises(IntegrityError):  # neither a visit nor an admission
             LabOrder.objects.create(hospital=self.a, patient=self.patient)
+
+    def test_duplicate_open_test_warns_until_confirmed(self):
+        self.client.force_login(self.doc.user)
+        self.order_visit(self.hb)
+        url = reverse("lab_order_admission", args=[self.stay.pk])
+        response = self.client.post(url, {"tests": [self.hb.pk, self.ua.pk]})  # HB open from OPD, other source
+        self.assertContains(response, "Duplicate order warning")
+        self.assertContains(response, "HB Haemoglobin — Ordered")
+        self.assertNotContains(response, "UA Urine analysis — ")
+        self.assertEqual(LabOrder.objects.count(), 1)
+        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk, self.ua.pk], "confirm_duplicate": "1"}),
+                             reverse("admission_detail", args=[self.stay.pk]))
+        self.assertEqual(LabOrder.objects.count(), 2)
+        self.assertEqual(AuditEvent.objects.filter(action="lab.order.duplicate_override").count(), 1)
+        # Reported or cancelled tests are not open: no warning, no override.
+        LabOrderItem.objects.filter(test=self.ua).update(status=LabOrderItem.Status.CANCELLED)
+        LabOrderItem.objects.filter(test=self.hb).update(status=LabOrderItem.Status.REPORTED)
+        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk, self.ua.pk]}), reverse("admission_detail", args=[self.stay.pk]))
+        self.assertEqual(AuditEvent.objects.filter(action="lab.order.duplicate_override").count(), 1)
+        # Another patient's open HB never warns.
+        other = Patient.objects.create(hospital=self.a, mrn="A-2", full_name="Pat Two", sex="M")
+        LabOrderItem.objects.filter(test=self.hb, status=LabOrderItem.Status.ORDERED).update(status=LabOrderItem.Status.REPORTED)
+        other_order = LabOrder.objects.create(hospital=self.a, patient=other, visit=self.visit, ordered_by=self.doc.user)
+        LabOrderItem.objects.create(order=other_order, test=self.hb)
+        self.assertRedirects(self.order_visit(self.hb), reverse("consultation", args=[self.visit.pk]))
 
     def test_sample_path_result_snapshot_and_report(self):
         order = LabOrder.objects.create(hospital=self.a, patient=self.patient, visit=self.visit, ordered_by=self.doc.user)

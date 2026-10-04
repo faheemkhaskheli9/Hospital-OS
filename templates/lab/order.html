@@ -3,6 +3,15 @@
 {% block content %}
 <h1>Order lab tests · {{ patient.mrn }} {{ patient.full_name }}</h1>
 <form method="post">{% csrf_token %}
+  {% if duplicates %}
+    <div role="alert" style="color:#b00020">
+      <p><strong>Duplicate order warning.</strong> These tests are already ordered for this patient and not yet reported:</p>
+      <ul>{% for item in duplicates %}
+        <li>{{ item.test.code }} {{ item.test.name }} — {{ item.get_status_display }}, ordered {{ item.order.ordered_at|date:"d M Y H:i" }} by {{ item.order.ordered_by|default:"—" }}</li>
+      {% endfor %}</ul>
+      <p><label><input type="checkbox" name="confirm_duplicate" value="1"> I want a repeat test, order them again</label></p>
+    </div>
+  {% endif %}
   {{ form.as_p }}
   <button>Order</button>
 </form>
