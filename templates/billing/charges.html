@@ -7,7 +7,7 @@
   {% for c in charges %}
     <tr{% if c.cancelled_at %} style="color:#888"{% endif %}>
       <td>{{ c.created_at|date:"d M Y H:i" }}</td>
-      <td>{% if c.visit %}OPD {{ c.visit.date }} token {{ c.visit.token }}{% else %}Admission {{ c.admission.admitted_at|date:"d M Y" }}{% endif %}</td>
+      <td>{% if c.visit %}<a href="{% url 'billing_account' 'visit' c.visit_id %}">OPD {{ c.visit.date }} token {{ c.visit.token }}</a>{% else %}<a href="{% url 'billing_account' 'admission' c.admission_id %}">Admission {{ c.admission.admitted_at|date:"d M Y" }}</a>{% endif %}</td>
       <td>{{ c.get_source_display }} · {{ c.description }}{% if c.cancelled_at %}<br><strong>Cancelled</strong> {{ c.cancelled_at|date:"d M Y H:i" }}: {{ c.cancel_reason }}{% endif %}</td>
       <td>{{ c.quantity }}</td><td>{{ c.unit_price }}</td><td>{% if c.cancelled_at %}<s>{{ c.amount }}</s>{% else %}{{ c.amount }}{% endif %}</td>
       <td>{{ c.created_by|default:"—" }}</td>
@@ -17,5 +17,6 @@
   {% endfor %}
   <tr><th colspan="5">Total (excluding cancelled)</th><th>{{ request.hospital.currency }} {{ total }}</th><th></th></tr>
 </table>
-<p>Bed nights are posted at discharge. <a href="{% url 'patient_detail' patient.pk %}">Back to patient</a></p>
+{% if open_stays %}<p>In hospital now: {% for a in open_stays %}<a href="{% url 'billing_account' 'admission' a.pk %}">running bill since {{ a.admitted_at|date:"d M Y" }}</a> (deposits are taken there){% endfor %}</p>{% endif %}
+<p>Bed nights are posted at discharge. Open a visit or admission above to take payments or issue an invoice. <a href="{% url 'patient_detail' patient.pk %}">Back to patient</a></p>
 {% endblock %}

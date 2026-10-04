@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Cash report · {{ day }}{% endblock %}
+{% block content %}
+<h1>Daily cash report <small>{{ day|date:"D d M Y" }}</small></h1>
+<form method="get"><input type="date" name="date" value="{{ day|date:'Y-m-d' }}"> <button>Show</button></form>
+
+<table>
+  <tr><th>Time</th><th>Patient</th><th>Kind</th><th>Method</th><th>Amount</th><th>By</th></tr>
+  {% for p in payments %}
+    <tr><td>{{ p.received_at|date:"H:i" }}</td><td>{{ p.patient.mrn }} · {{ p.patient.full_name }}</td><td>{{ p.get_kind_display }}</td>
+      <td>{{ p.get_method_display }}</td><td>{% if p.kind == "refund" %}−{% endif %}{{ p.amount }}</td><td>{{ p.received_by|default:"—" }}</td></tr>
+  {% empty %}
+    <tr><td colspan="6">No money taken or refunded on this day.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Totals (refunds subtracted)</h2>
+<table>
+  {% for method, total in by_method %}<tr><td>{{ method }}</td><td>{{ total }}</td></tr>{% endfor %}
+  <tr><th>Net</th><th>{{ request.hospital.currency }} {{ net }}</th></tr>
+</table>
+<h2>By staff member</h2>
+<table>
+  {% for who, total in by_staff %}<tr><td>{{ who }}</td><td>{{ total }}</td></tr>{% empty %}<tr><td>—</td></tr>{% endfor %}
+</table>
+{% endblock %}

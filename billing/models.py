@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
@@ -21,6 +23,7 @@ class Charge(models.Model):
     CANCEL_FIELDS = {"cancelled_by", "cancelled_at", "cancel_reason"}
 
     hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="charges")
+    invoice = models.ForeignKey("Invoice", on_delete=models.PROTECT, null=True, blank=True, related_name="charges")
     patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="charges")
     visit = models.ForeignKey("opd.Visit", on_delete=models.PROTECT, null=True, blank=True, related_name="charges")
     admission = models.ForeignKey("ipd.Admission", on_delete=models.PROTECT, null=True, blank=True, related_name="charges")
@@ -117,3 +120,96 @@ def charge_bed_nights(admission, user):
 def cancel_charges(charges, user, reason):
     # ponytail: queryset update skips Charge.save's guard; it only ever writes the cancel fields
     charges.filter(cancelled_at__isnull=True).update(cancelled_by=user, cancelled_at=timezone.now(), cancel_reason=reason[:200])
+
+
+class AppendOnly(models.Model):
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError(f"{self._meta.verbose_name} cannot be edited.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError(f"{self._meta.verbose_name} cannot be deleted.")
+
+
+def one_owner(name):
+    return models.CheckConstraint(condition=Q(visit__isnull=False, admission__isnull=True) | Q(visit__isnull=True, admission__isnull=False),
+                                  name=name)
+
+
+class Invoice(AppendOnly):
+    """The charges of one visit or admission not yet invoiced, frozen at issue: the charges point at it
+    and `total` is the sum at that moment. A charge cancelled later stays on the invoice (marked) and
+    shows up as credit on the account, settled by a refund."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="invoices")
+    number = models.PositiveIntegerField()
+    patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="invoices")
+    visit = models.ForeignKey("opd.Visit", on_delete=models.PROTECT, null=True, blank=True, related_name="invoices")
+    admission = models.ForeignKey("ipd.Admission", on_delete=models.PROTECT, null=True, blank=True, related_name="invoices")
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    issued_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["number"]
+        constraints = [
+            one_owner("invoice_for_visit_or_admission"),
+            models.UniqueConstraint(fields=["hospital", "number"], name="invoice_number_unique_per_hospital"),
+        ]
+
+
+class Payment(AppendOnly):
+    """Money in (payment, or deposit while a stay is open) or out (refund) on one visit or admission.
+    `amount` is always positive; `signed` gives the cash direction. A mistake is put right by a refund."""
+
+    class Kind(models.TextChoices):
+        PAYMENT = "payment", "Payment"
+        DEPOSIT = "deposit", "Deposit"
+        REFUND = "refund", "Refund"
+
+    class Method(models.TextChoices):
+        CASH = "cash", "Cash"
+        CARD = "card", "Card"
+        BANK = "bank", "Bank transfer"
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="payments")
+    patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="payments")
+    visit = models.ForeignKey("opd.Visit", on_delete=models.PROTECT, null=True, blank=True, related_name="payments")
+    admission = models.ForeignKey("ipd.Admission", on_delete=models.PROTECT, null=True, blank=True, related_name="payments")
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    method = models.CharField(max_length=8, choices=Method.choices)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    note = models.CharField(max_length=200, blank=True)
+    received_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    received_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["received_at", "pk"]
+        constraints = [
+            one_owner("payment_for_visit_or_admission"),
+            models.CheckConstraint(condition=Q(amount__gt=0), name="payment_amount_positive"),
+        ]
+
+    @property
+    def signed(self):
+        return -self.amount if self.kind == self.Kind.REFUND else self.amount
+
+
+def is_open_stay(owner):
+    return owner._meta.model_name == "admission" and owner.discharged_at is None
+
+
+def statement(owner):
+    """The account of a visit or admission: charges, payments and balance (positive = patient owes).
+    An open stay's bed nights are not posted yet; they are added as `pending` at today's ward rates —
+    the IPD running bill."""
+    charges = list(owner.charges.select_related("invoice", "cancelled_by"))
+    payments = list(owner.payments.select_related("received_by"))
+    pending = [(ward, n, ward.bed_day_rate, n * ward.bed_day_rate) for ward, n in bed_nights(owner) if ward.bed_day_rate] if is_open_stay(owner) else []
+    charged = sum((c.amount for c in charges if c.cancelled_at is None), Decimal(0)) + sum((p[3] for p in pending), Decimal(0))
+    paid = sum((p.signed for p in payments), Decimal(0))
+    return {"charges": charges, "payments": payments, "pending": pending, "charged": charged, "paid": paid, "balance": charged - paid, "credit": paid - charged}

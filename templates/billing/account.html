@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Bill · {{ patient.mrn }}{% endblock %}
+{% block content %}
+<h1>{% if open_stay %}Running bill{% else %}Bill{% endif %} <small>{{ patient.full_name }} · {{ patient.mrn }} ·
+  {% if kind == "visit" %}OPD {{ owner.date }} token {{ owner.token }}{% else %}Admission {{ owner.admitted_at|date:"d M Y" }}{% if owner.discharged_at %} – {{ owner.discharged_at|date:"d M Y" }}{% endif %}{% endif %}</small></h1>
+
+<h2>Charges</h2>
+<table>
+  <tr><th>Posted</th><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th><th>Invoice</th></tr>
+  {% for c in charges %}
+    <tr{% if c.cancelled_at %} style="color:#888"{% endif %}>
+      <td>{{ c.created_at|date:"d M Y H:i" }}</td>
+      <td>{{ c.get_source_display }} · {{ c.description }}{% if c.cancelled_at %}<br><strong>Cancelled</strong>: {{ c.cancel_reason }}{% endif %}</td>
+      <td>{{ c.quantity }}</td><td>{{ c.unit_price }}</td><td>{% if c.cancelled_at %}<s>{{ c.amount }}</s>{% else %}{{ c.amount }}{% endif %}</td>
+      <td>{% if c.invoice %}<a href="{% url 'billing_invoice' c.invoice.pk %}">#{{ c.invoice.number }}</a>{% else %}—{% endif %}</td>
+    </tr>
+  {% endfor %}
+  {% for ward, nights, rate, amount in pending %}
+    <tr style="font-style:italic"><td>to date</td><td>Bed nights · {{ ward }} (posted at discharge)</td><td>{{ nights }}</td><td>{{ rate }}</td><td>{{ amount }}</td><td>—</td></tr>
+  {% endfor %}
+  {% if not charges and not pending %}<tr><td colspan="6">No charges.</td></tr>{% endif %}
+  <tr><th colspan="4">Total charged (excluding cancelled)</th><th>{{ request.hospital.currency }} {{ charged }}</th><th></th></tr>
+</table>
+
+<h2>Payments</h2>
+<table>
+  <tr><th>Received</th><th>Kind</th><th>Method</th><th>Amount</th><th>Note</th><th>By</th></tr>
+  {% for p in payments %}
+    <tr><td>{{ p.received_at|date:"d M Y H:i" }}</td><td>{{ p.get_kind_display }}</td><td>{{ p.get_method_display }}</td>
+      <td>{% if p.kind == "refund" %}−{% endif %}{{ p.amount }}</td><td>{{ p.note }}</td><td>{{ p.received_by|default:"—" }}</td></tr>
+  {% empty %}
+    <tr><td colspan="6">No payments.</td></tr>
+  {% endfor %}
+  <tr><th colspan="3">Paid (net of refunds)</th><th>{{ request.hospital.currency }} {{ paid }}</th><th colspan="2"></th></tr>
+</table>
+
+<p><strong>{% if balance < 0 %}Owed to patient: {{ request.hospital.currency }} {{ credit }}{% else %}Balance due: {{ request.hospital.currency }} {{ balance }}{% endif %}</strong>
+  {% if open_stay %}(bed nights to date at today's rates; final at discharge){% endif %}</p>
+
+{% if invoices %}
+  <p>Invoices: {% for i in invoices %}<a href="{% url 'billing_invoice' i.pk %}">#{{ i.number }}</a> ({{ i.total }}){% if not forloop.last %}, {% endif %}{% endfor %}</p>
+{% endif %}
+
+{% if can_collect %}
+  <h2>Take a payment</h2>
+  <form method="post" action="{% url 'billing_payment_add' kind owner.pk %}">{% csrf_token %}
+    {{ form.as_p }}
+    <button>Record</button>
+  </form>
+  {% if uninvoiced and not open_stay %}
+    <form method="post" action="{% url 'billing_invoice_issue' kind owner.pk %}">{% csrf_token %}<button>Issue invoice for uninvoiced charges</button></form>
+  {% endif %}
+{% endif %}
+<p><a href="{% url 'patient_charges' patient.pk %}">All charges of this patient</a></p>
+{% endblock %}

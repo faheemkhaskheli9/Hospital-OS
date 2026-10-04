@@ -46,7 +46,11 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   unit). Every module posts charges at the price of the moment: booking a visit,
   ordering a lab test, dispensing, and bed nights at discharge (midnight census).
   Cancelling a visit or a lab test cancels its charge. Reception and billing
-  staff see a patient's charges from the patient page.
+  staff see a patient's charges from the patient page, open each visit's or
+  admission's bill, take payments (deposits while a patient is admitted,
+  refunds of any credit once the bill is final) and issue numbered, printable
+  invoices. An open admission shows a running bill with bed nights to date.
+  Admins and billing officers read the daily cash report at `/billing/cash/`.
 
 ## Run locally
 ```bash

@@ -14,7 +14,7 @@ from opd.models import Department, DoctorSchedule, Prescription, PrescriptionIte
 from patients.models import Patient
 from pharmacy.models import Batch, Medicine, StockMovement
 
-from .models import Charge, bed_nights
+from .models import Charge, Invoice, Payment, bed_nights
 
 User = get_user_model()
 Role = Membership.Role
@@ -146,3 +146,108 @@ class BillingTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():  # one consultation fee per visit
             Charge.objects.create(hospital=self.a, patient=self.patient, visit=fee.visit, source="consultation", description="x",
                                   quantity=1, unit_price=1)
+
+    def pay(self, owner_kind, pk, **data):
+        return self.client.post(reverse("billing_payment_add", args=[owner_kind, pk]), {"method": "cash", "note": "", **data})
+
+    def test_visit_payment_invoice_and_refund(self):
+        visit = self.book()
+        cash = self.member("cash", self.a, Role.BILLING).user
+        self.client.force_login(cash)
+        page = self.client.get(reverse("billing_account", args=["visit", visit.pk]))
+        self.assertEqual(page.context["balance"], Decimal("1500"))
+        self.assertTrue(AuditEvent.objects.filter(action="billing.account.view", object_id=str(visit.pk)).exists())
+        self.assertEqual(self.pay("visit", visit.pk, kind="deposit", amount="100").status_code, 400)  # deposits: open stays only
+        self.assertEqual(self.pay("visit", visit.pk, kind="payment", amount="0").status_code, 400)
+        self.assertEqual(self.pay("visit", visit.pk, kind="payment", amount="1000").status_code, 302)
+        self.assertEqual(self.pay("visit", visit.pk, kind="refund", amount="1").status_code, 400)  # nothing owed to the patient
+
+        url = reverse("billing_invoice_issue", args=["visit", visit.pk])
+        invoice = Invoice.objects.get(pk=self.client.post(url).url.rstrip("/").split("/")[-1])
+        self.assertEqual((invoice.number, invoice.total, invoice.patient, invoice.issued_by), (1, Decimal("1500"), self.patient, cash))
+        self.assertEqual(visit.charges.get().invoice, invoice)
+        self.assertEqual(self.client.post(url).status_code, 400)  # nothing left to invoice
+        late = Charge.objects.create(hospital=self.a, patient=self.patient, visit=visit, source="lab", description="HB", quantity=1, unit_price=200)
+        self.client.post(url)
+        self.assertEqual((Invoice.objects.get(number=2).total, list(Invoice.objects.get(number=2).charges.all())), (Decimal("200"), [late]))
+
+        self.pay("visit", visit.pk, kind="payment", method="card", amount="800")  # 1800 paid on 1700 charged
+        self.assertEqual(self.pay("visit", visit.pk, kind="refund", amount="100.01").status_code, 400)
+        self.assertEqual(self.pay("visit", visit.pk, kind="refund", amount="100").status_code, 302)
+        page = self.client.get(reverse("billing_invoice", args=[invoice.pk]))
+        self.assertEqual((page.context["paid"], page.context["balance"]), (Decimal("1700"), 0))
+        self.assertContains(page, "Invoice #1")
+        self.assertEqual(AuditEvent.objects.filter(action__in=["billing.payment.add", "billing.refund.add", "billing.invoice.issue",
+                                                               "billing.invoice.view"]).count(), 6)
+
+        self.client.force_login(self.rec.user)  # cancelling an invoiced visit leaves the invoice and credits the account
+        self.client.post(reverse("visit_status", args=[visit.pk]), {"status": "cancelled"})
+        self.assertEqual(self.client.get(reverse("billing_account", args=["visit", visit.pk])).context["credit"], Decimal("1500"))
+        self.assertContains(self.client.get(reverse("billing_invoice", args=[invoice.pk])), "Cancelled after invoicing")
+
+    def test_running_bill_deposit_then_settlement(self):
+        stay = Admission.objects.create(hospital=self.a, patient=self.patient, bed=self.icu_bed, doctor=self.doc, reason="Sepsis")
+        Admission.objects.filter(pk=stay.pk).update(admitted_at=timezone.make_aware(datetime.combine(self.today - timedelta(days=2), time(10))))
+        self.client.force_login(self.rec.user)
+        url = reverse("billing_account", args=["admission", stay.pk])
+        page = self.client.get(url)
+        self.assertEqual((page.context["pending"][0][1:], page.context["balance"]), ((2, Decimal("9000"), Decimal("18000")), Decimal("18000")))
+        self.assertContains(page, "Running bill")
+        self.assertEqual(self.pay("admission", stay.pk, kind="deposit", amount="20000").status_code, 302)
+        self.assertEqual(self.client.get(url).context["credit"], Decimal("2000"))
+        self.assertEqual(self.pay("admission", stay.pk, kind="refund", amount="100").status_code, 400)  # not before discharge
+        self.assertEqual(self.client.post(reverse("billing_invoice_issue", args=["admission", stay.pk])).status_code, 400)
+        self.assertFalse(stay.charges.exists())  # the running bill posts nothing
+
+        self.client.force_login(self.doc.user)
+        self.client.post(reverse("admission_discharge", args=[stay.pk]), {"outcome": "recovered", "final_diagnosis": "Sepsis"})
+        self.client.force_login(self.rec.user)
+        page = self.client.get(url)
+        self.assertEqual((page.context["pending"], page.context["charged"], page.context["credit"]), ([], Decimal("18000"), Decimal("2000")))
+        self.client.post(reverse("billing_invoice_issue", args=["admission", stay.pk]))
+        self.assertEqual(Invoice.objects.get(admission=stay).total, Decimal("18000"))
+        self.assertEqual(self.pay("admission", stay.pk, kind="deposit", amount="1").status_code, 400)  # stay closed
+        self.assertEqual(self.pay("admission", stay.pk, kind="refund", amount="2000").status_code, 302)
+        self.assertEqual(self.client.get(url).context["balance"], 0)
+
+    def test_cash_report_roles_tenant_scope_and_freeze(self):
+        visit = self.book()
+        cash = self.member("cash", self.a, Role.BILLING).user
+        self.pay("visit", visit.pk, kind="payment", amount="1000")  # by the receptionist
+        self.client.force_login(cash)
+        self.pay("visit", visit.pk, kind="payment", method="card", amount="700.50")
+        self.pay("visit", visit.pk, kind="refund", amount="200.50")
+        report = reverse("billing_cash_report")
+        page = self.client.get(report)
+        self.assertEqual(page.context["net"], Decimal("1500"))
+        self.assertEqual(page.context["by_method"], [("Card", Decimal("700.50")), ("Cash", Decimal("799.50"))])
+        self.assertEqual(page.context["by_staff"], [("cash", Decimal("500")), ("rec", Decimal("1000"))])
+        self.assertEqual(self.client.get(report, {"date": (self.today - timedelta(days=1)).isoformat()}).context["payments"], [])
+        self.assertEqual(self.client.get(report, {"date": "yesterday"}).status_code, 400)
+        self.assertTrue(AuditEvent.objects.filter(action="billing.cash_report.view").exists())
+
+        for role in (Role.RECEPTIONIST, Role.DOCTOR, Role.PHARMACIST):
+            self.client.force_login(self.member(f"r-{role}", self.a, role).user)
+            self.assertEqual(self.client.get(report).status_code, 403)
+        self.client.force_login(self.doc.user)
+        self.assertEqual(self.client.get(reverse("billing_account", args=["visit", visit.pk])).status_code, 403)
+        self.client.force_login(self.admin.user)  # admins read the report and bills but do not handle cash
+        self.assertEqual(self.client.get(report).status_code, 200)
+        self.assertEqual(self.pay("visit", visit.pk, kind="payment", amount="1").status_code, 403)
+
+        b_stay = Admission.objects.create(hospital=self.b, patient=Patient.objects.create(hospital=self.b, mrn="B-1", full_name="O", sex="M"),
+                                                 bed=Bed.objects.create(hospital=self.b, label="X", room=Room.objects.create(
+                                                     hospital=self.b, name="R", ward=Ward.objects.create(hospital=self.b, name="W"))),
+                                                 doctor=self.member("bdoc", self.b, Role.DOCTOR), reason="x")
+        self.client.force_login(cash)
+        self.assertEqual(self.client.get(reverse("billing_account", args=["admission", b_stay.pk])).status_code, 404)
+        self.assertEqual(self.pay("admission", b_stay.pk, kind="deposit", amount="5").status_code, 404)
+        self.assertEqual(self.client.get(reverse("billing_account", args=["patient", visit.pk])).status_code, 404)
+
+        payment = Payment.objects.first()
+        with self.assertRaises(ValueError):
+            payment.save()
+        with self.assertRaises(ValueError):
+            payment.delete()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Payment.objects.create(hospital=self.a, patient=self.patient, visit=visit, kind="payment", method="cash", amount=0)
