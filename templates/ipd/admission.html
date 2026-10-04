@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Admission · {{ a.patient.mrn }}{% endblock %}
+{% block content %}
+<h1>Admission · <a href="{% url 'patient_detail' a.patient.pk %}">{{ a.patient.mrn }}</a> {{ a.patient.full_name }}</h1>
+<table>
+  <tr><th>Bed</th><td>{{ a.bed }}</td></tr>
+  <tr><th>Attending doctor</th><td>{{ a.doctor.user.get_full_name|default:a.doctor.user.get_username }}</td></tr>
+  <tr><th>Admitted</th><td>{{ a.admitted_at }} by {{ a.admitted_by|default:"—" }}</td></tr>
+  <tr><th>Reason</th><td>{{ a.reason|linebreaksbr }}</td></tr>
+  {% if a.discharged_at %}
+    <tr><th>Discharged</th><td>{{ a.discharged_at }} by {{ a.discharged_by|default:"—" }} · {{ a.get_outcome_display }} · <a href="{% url 'discharge_summary' a.pk %}">Discharge summary</a></td></tr>
+  {% endif %}
+</table>
+
+<h2>Bed moves</h2>
+<ul>
+  {% for t in transfers %}<li>{{ t.moved_at }}: {{ t.from_bed }} → {{ t.to_bed }} by {{ t.moved_by|default:"—" }}</li>
+  {% empty %}<li>None.</li>{% endfor %}
+</ul>
+
+{% if transfer_form %}
+  <h2>Transfer</h2>
+  <form method="post" action="{% url 'admission_transfer' a.pk %}">{% csrf_token %}
+    {{ transfer_form.as_p }}
+    <button>Move patient</button>
+  </form>
+{% endif %}
+
+{% if discharge_form %}
+  <h2>Discharge</h2>
+  <form method="post" action="{% url 'admission_discharge' a.pk %}">{% csrf_token %}
+    {{ discharge_form.as_p }}
+    <button>Discharge</button>
+  </form>
+{% endif %}
+{% endblock %}

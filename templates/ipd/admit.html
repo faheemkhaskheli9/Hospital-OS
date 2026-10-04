@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Admit {{ patient.mrn }}{% endblock %}
+{% block content %}
+<h1>Admit {{ patient.full_name }} <small>{{ patient.mrn }}</small></h1>
+{% if open_stay %}
+  <p>Already admitted since {{ open_stay.admitted_at }} in {{ open_stay.bed }}.</p>
+{% else %}
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Admit</button>
+  </form>
+{% endif %}
+<p><a href="{% url 'patient_detail' patient.pk %}">Back to patient</a></p>
+{% endblock %}

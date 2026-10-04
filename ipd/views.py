@@ -1,13 +1,16 @@
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
 
-from .forms import BedsForm, BedStatusForm, RoomForm, WardForm
-from .models import Bed, Room, Ward
+from patients.models import Patient
+
+from .forms import AdmissionForm, BedsForm, BedStatusForm, DischargeForm, RoomForm, TransferForm, WardForm
+from .models import Admission, Bed, Room, Transfer, Ward
 
 
 @require_perm("ipd.setup")
@@ -44,6 +47,8 @@ def setup(request):
 def ward_toggle(request, pk):
     """Deactivate or reactivate; an inactive ward leaves the bed board and takes no new rooms or beds."""
     ward = get_object_or_404(Ward, pk=pk, hospital=request.hospital)
+    if ward.is_active and Admission.objects.filter(bed__room__ward=ward, discharged_at__isnull=True).exists():
+        return HttpResponseBadRequest("Patients are still admitted to this ward; transfer or discharge them first.")
     ward.is_active = not ward.is_active
     ward.save(update_fields=["is_active"])
     AuditEvent.record(request, "ipd.ward.update", ward)
@@ -54,15 +59,21 @@ def ward_toggle(request, pk):
 def board(request):
     """Every bed of the hospital's active wards, grouped by ward and room, with per-ward counts."""
     beds = Bed.objects.filter(hospital=request.hospital, room__ward__is_active=True).select_related("room__ward")
+    open_stays = {
+        a.bed_id: a for a in Admission.objects.filter(hospital=request.hospital, discharged_at__isnull=True).select_related("patient")
+    }
     wards = {}
     for bed in beds:
-        ward = wards.setdefault(bed.room.ward, {"rooms": {}, "available": 0, "total": 0})
+        bed.admission = open_stays.get(bed.pk)
+        ward = wards.setdefault(bed.room.ward, {"rooms": {}, "available": 0, "occupied": 0, "total": 0})
         ward["rooms"].setdefault(bed.room, []).append(bed)
         ward["total"] += 1
-        ward["available"] += bed.status == Bed.Status.AVAILABLE
+        ward["occupied"] += bed.admission is not None
+        ward["available"] += bed.admission is None and bed.status == Bed.Status.AVAILABLE
     return render(request, "ipd/board.html", {
         "wards": wards,
         "can_set_status": has_perm(request.membership, "ipd.bed_status"),
+        "can_view_stay": has_perm(request.membership, "consultation.view"),
         "statuses": Bed.Status.choices,
     })
 
@@ -74,8 +85,116 @@ def bed_status(request, pk):
     form = BedStatusForm(request.POST)
     if not form.is_valid():
         return HttpResponseBadRequest("Unknown bed status.")
+    if bed.admissions.filter(discharged_at__isnull=True).exists():
+        return HttpResponseBadRequest("This bed is occupied; transfer or discharge the patient first.")
     if bed.status != form.cleaned_data["status"]:
         bed.status = form.cleaned_data["status"]
         bed.save(update_fields=["status"])
         AuditEvent.record(request, "ipd.bed.status", bed)
     return redirect("ipd_board")
+
+
+def _lock_free_bed(bed):
+    """Lock the bed row and re-check it is still free; None if someone took it meanwhile."""
+    bed = Bed.objects.select_for_update().get(pk=bed.pk)
+    if bed.status != Bed.Status.AVAILABLE or bed.admissions.filter(discharged_at__isnull=True).exists():
+        return None
+    return bed
+
+
+@require_perm("ipd.admit")
+@require_http_methods(["GET", "POST"])
+def admit(request, patient_pk):
+    patient = get_object_or_404(Patient, pk=patient_pk, hospital=request.hospital)
+    open_stay = patient.admissions.filter(discharged_at__isnull=True).first()
+    form = AdmissionForm(request.POST or None, hospital=request.hospital)
+    if open_stay is None and form.is_bound and form.is_valid():
+        try:
+            with transaction.atomic():
+                if _lock_free_bed(form.cleaned_data["bed"]) is None:
+                    raise IntegrityError
+                admission = form.save(commit=False)
+                admission.hospital, admission.patient, admission.admitted_by = request.hospital, patient, request.user
+                admission.save()
+                AuditEvent.record(request, "ipd.admission.add", admission)
+            return redirect("ipd_board")
+        except IntegrityError:  # bed taken, or patient admitted, by a concurrent request
+            form.add_error(None, "That bed or this patient was just admitted by someone else; check the bed board and try again.")
+    return render(request, "ipd/admit.html", {"patient": patient, "form": form, "open_stay": open_stay})
+
+
+def _admission(request, pk):
+    return get_object_or_404(
+        Admission.objects.select_related("patient", "bed__room__ward", "doctor__user", "admitted_by", "discharged_by"),
+        pk=pk, hospital=request.hospital,
+    )
+
+
+@require_perm("consultation.view")
+def admission_detail(request, pk):
+    admission = _admission(request, pk)
+    AuditEvent.record(request, "ipd.admission.view", admission)
+    is_open = admission.discharged_at is None
+    return render(request, "ipd/admission.html", {
+        "a": admission,
+        "transfers": admission.transfers.select_related("from_bed__room__ward", "to_bed__room__ward", "moved_by"),
+        "transfer_form": TransferForm(hospital=request.hospital) if is_open and has_perm(request.membership, "ipd.transfer") else None,
+        "discharge_form": DischargeForm() if is_open and has_perm(request.membership, "ipd.discharge") else None,
+    })
+
+
+@require_perm("ipd.transfer")
+@require_POST
+def admission_transfer(request, pk):
+    admission = _admission(request, pk)
+    form = TransferForm(request.POST, hospital=request.hospital)
+    if admission.discharged_at or not form.is_valid():
+        return HttpResponseBadRequest("Only an open admission can move, and only to a free bed.")
+    with transaction.atomic():
+        admission = Admission.objects.select_for_update().get(pk=admission.pk)
+        to_bed = _lock_free_bed(form.cleaned_data["to_bed"])
+        if admission.discharged_at or to_bed is None:
+            return HttpResponseBadRequest("That bed was just taken, or the patient was discharged.")
+        from_bed = admission.bed
+        admission.bed = to_bed
+        admission.save(update_fields=["bed"])
+        Transfer.objects.create(hospital=request.hospital, admission=admission, from_bed=from_bed, to_bed=to_bed, moved_by=request.user)
+        from_bed.status = Bed.Status.CLEANING
+        from_bed.save(update_fields=["status"])
+        AuditEvent.record(request, "ipd.admission.transfer", admission)
+    return redirect("admission_detail", admission.pk)
+
+
+@require_perm("ipd.discharge")
+@require_http_methods(["POST"])
+def admission_discharge(request, pk):
+    admission = _admission(request, pk)
+    form = DischargeForm(request.POST, instance=admission)
+    if admission.discharged_at:
+        return HttpResponseBadRequest("This patient is already discharged.")
+    if not form.is_valid():
+        return render(request, "ipd/admission.html", {
+            "a": admission, "transfers": admission.transfers.all(), "discharge_form": form,
+        }, status=400)
+    with transaction.atomic():
+        if Admission.objects.select_for_update().get(pk=admission.pk).discharged_at:
+            return HttpResponseBadRequest("This patient is already discharged.")
+        admission = form.save(commit=False)
+        admission.discharged_by, admission.discharged_at = request.user, timezone.now()
+        admission.save(update_fields=Admission.DISCHARGE_FIELDS)
+        Bed.objects.filter(pk=admission.bed_id).update(status=Bed.Status.CLEANING)
+        AuditEvent.record(request, "ipd.admission.discharge", admission)
+    return redirect("discharge_summary", admission.pk)
+
+
+@require_perm("consultation.view")
+def discharge_summary(request, pk):
+    """Printable discharge summary (the browser's print does the rest)."""
+    admission = _admission(request, pk)
+    if admission.discharged_at is None:
+        return HttpResponseBadRequest("The patient has not been discharged yet.")
+    AuditEvent.record(request, "ipd.discharge_summary.view", admission)
+    return render(request, "ipd/discharge_summary.html", {
+        "a": admission,
+        "transfers": admission.transfers.select_related("from_bed__room__ward", "to_bed__room__ward"),
+    })

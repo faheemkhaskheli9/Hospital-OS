@@ -1,10 +1,12 @@
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 
 from hospitals.models import AuditEvent, Hospital, Membership
+from patients.models import Patient
 
-from .models import Bed, Room, Ward
+from .models import Admission, Bed, Room, Ward
 
 User = get_user_model()
 Role = Membership.Role
@@ -102,3 +104,126 @@ class IpdSetupAndBoardTests(TestCase):
         self.assertEqual(AuditEvent.objects.filter(action="ipd.bed.status", object_id=str(bed.pk)).count(), 1)
         self.assertEqual(self.client.post(reverse("bed_status", args=[self.b_bed.pk]), {"status": "cleaning"}).status_code, 404)
         self.assertEqual(self.client.get(url).status_code, 405)
+
+
+class AdmissionTests(TestCase):
+    def setUp(self):
+        self.a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        self.b = Hospital.objects.create(name="Beta", mrn_prefix="B")
+        self.doc = self.member("doc", self.a, Role.DOCTOR)
+        self.nurse = self.member("nurse", self.a, Role.NURSE)
+        self.rec = self.member("rec", self.a, Role.RECEPTIONIST)
+        self.ward = Ward.objects.create(hospital=self.a, name="Medical Ward")
+        room = Room.objects.create(hospital=self.a, ward=self.ward, name="Bay 1")
+        self.bed1, self.bed2 = (Bed.objects.create(hospital=self.a, room=room, label=label) for label in ("M1", "M2"))
+        self.p1, self.p2 = (Patient.objects.create(hospital=self.a, mrn=f"A-{i}", full_name=f"Pat {i}", sex="F") for i in (1, 2))
+        b_room = Room.objects.create(hospital=self.b, ward=Ward.objects.create(hospital=self.b, name="W"), name="R")
+        self.b_bed = Bed.objects.create(hospital=self.b, room=b_room, label="Z1")
+        self.b_doc = self.member("bdoc", self.b, Role.DOCTOR)
+        self.b_patient = Patient.objects.create(hospital=self.b, mrn="B-1", full_name="Other", sex="M")
+
+    def member(self, username, hospital, role):
+        user = User.objects.create_user(username, password="pw-Long-enough-1")
+        return Membership.objects.create(user=user, hospital=hospital, role=role)
+
+    def admit(self, patient, bed, doctor=None):
+        return self.client.post(reverse("admit", args=[patient.pk]), {
+            "bed": bed.pk, "doctor": (doctor or self.doc).pk, "reason": "Fever",
+        })
+
+    def test_admit_occupies_bed_and_rules(self):
+        self.client.force_login(self.rec.user)
+        self.assertRedirects(self.admit(self.p1, self.bed1), reverse("ipd_board"))
+        stay = Admission.objects.get(patient=self.p1)
+        self.assertEqual((stay.hospital, stay.bed, stay.admitted_by), (self.a, self.bed1, self.rec.user))
+        self.assertTrue(AuditEvent.objects.filter(action="ipd.admission.add", object_id=str(stay.pk)).exists())
+
+        board = self.client.get(reverse("ipd_board"))
+        self.assertContains(board, "1 occupied · 1 of 2 available")
+        self.assertContains(board, "A-1 Pat 1")
+        self.assertNotContains(board, reverse("admission_detail", args=[stay.pk]))  # receptionist: no clinical page
+
+        self.assertContains(self.admit(self.p2, self.bed1), "valid choice")  # bed taken
+        self.assertContains(self.client.get(reverse("admit", args=[self.p1.pk])), "Already admitted")
+        self.assertEqual(self.admit(self.p1, self.bed2).status_code, 200)  # second open stay refused
+        self.assertEqual(Admission.objects.count(), 1)
+
+        self.bed2.status = Bed.Status.CLEANING
+        self.bed2.save()
+        self.assertContains(self.admit(self.p2, self.bed2), "valid choice")  # not a free bed
+        self.assertContains(self.admit(self.p2, self.b_bed), "valid choice")
+        self.assertContains(self.admit(self.p2, self.bed1, doctor=self.b_doc), "valid choice")
+        self.assertContains(self.admit(self.p2, self.bed1, doctor=self.nurse), "valid choice")
+        self.assertEqual(self.client.get(reverse("admit", args=[self.b_patient.pk])).status_code, 404)
+
+        # an occupied bed's status cannot be changed, and its ward cannot be closed
+        self.client.force_login(self.nurse.user)
+        self.assertEqual(self.client.post(reverse("bed_status", args=[self.bed1.pk]), {"status": "cleaning"}).status_code, 400)
+        admin = self.member("boss", self.a, Role.ADMIN)
+        self.client.force_login(admin.user)
+        self.assertEqual(self.client.post(reverse("ward_toggle", args=[self.ward.pk])).status_code, 400)
+
+    def test_transfer_and_discharge(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+
+        self.client.force_login(self.nurse.user)
+        detail = self.client.get(reverse("admission_detail", args=[stay.pk]))
+        self.assertContains(detail, "Move patient")
+        self.assertNotContains(detail, "Discharge</button>")  # nurses move, doctors discharge
+        url = reverse("admission_transfer", args=[stay.pk])
+        self.assertEqual(self.client.post(url, {"to_bed": self.b_bed.pk}).status_code, 400)
+        self.assertRedirects(self.client.post(url, {"to_bed": self.bed2.pk}), reverse("admission_detail", args=[stay.pk]))
+        stay.refresh_from_db()
+        self.bed1.refresh_from_db()
+        self.assertEqual(stay.bed, self.bed2)
+        self.assertEqual(self.bed1.status, Bed.Status.CLEANING)
+        move = stay.transfers.get()
+        self.assertEqual((move.from_bed, move.to_bed, move.moved_by), (self.bed1, self.bed2, self.nurse.user))
+        self.assertEqual(self.client.post(reverse("admission_discharge", args=[stay.pk]), {}).status_code, 403)
+
+        self.client.force_login(self.doc.user)
+        discharge = reverse("admission_discharge", args=[stay.pk])
+        self.assertEqual(self.client.post(discharge, {"outcome": "recovered"}).status_code, 400)  # diagnosis required
+        response = self.client.post(discharge, {"outcome": "recovered", "final_diagnosis": "Typhoid", "follow_up": "OPD in 1 week"})
+        self.assertRedirects(response, reverse("discharge_summary", args=[stay.pk]))
+        stay.refresh_from_db()
+        self.bed2.refresh_from_db()
+        self.assertEqual((stay.discharged_by, stay.final_diagnosis), (self.doc.user, "Typhoid"))
+        self.assertEqual(self.bed2.status, Bed.Status.CLEANING)
+        summary = self.client.get(reverse("discharge_summary", args=[stay.pk]))
+        self.assertContains(summary, "Typhoid")
+        self.assertContains(summary, "moved from")
+        self.assertEqual(self.client.post(discharge, {"outcome": "died", "final_diagnosis": "x"}).status_code, 400)
+        self.assertEqual(self.client.post(url, {"to_bed": self.bed1.pk}).status_code, 400)  # discharged stay cannot move
+        for action in ("ipd.admission.transfer", "ipd.admission.discharge", "ipd.admission.view", "ipd.discharge_summary.view"):
+            self.assertTrue(AuditEvent.objects.filter(action=action, object_id=str(stay.pk)).exists(), action)
+
+        # discharged: the patient can be admitted again
+        self.client.force_login(self.rec.user)
+        self.bed1.status = Bed.Status.AVAILABLE
+        self.bed1.save()
+        self.assertRedirects(self.admit(self.p1, self.bed1), reverse("ipd_board"))
+        self.assertEqual(self.p1.admissions.count(), 2)
+
+    def test_roles_scope_and_frozen_records(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        self.assertEqual(self.client.get(reverse("admission_detail", args=[stay.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("discharge_summary", args=[stay.pk])).status_code, 403)
+        self.client.force_login(self.member("lab", self.a, Role.LAB_TECH).user)
+        self.assertEqual(self.client.get(reverse("admit", args=[self.p2.pk])).status_code, 403)
+        self.client.force_login(self.doc.user)
+        self.assertEqual(self.client.get(reverse("discharge_summary", args=[stay.pk])).status_code, 400)  # not discharged
+        self.client.force_login(self.b_doc.user)
+        self.assertEqual(self.client.get(reverse("admission_detail", args=[stay.pk])).status_code, 404)
+
+        stay.reason = "edited"
+        with self.assertRaises(ValueError):
+            stay.save()
+        with self.assertRaises(ValueError):
+            stay.delete()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Admission.objects.create(hospital=self.a, patient=self.p2, bed=self.bed1, doctor=self.doc, reason="x")

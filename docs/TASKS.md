@@ -78,7 +78,18 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - `ipd.ward.add`, `ipd.ward.update`, `ipd.room.add`, `ipd.bed.add` (one per bed), `ipd.bed.status` write an `AuditEvent`
   - Tests (`ipd/tests.py`, 5): setup admin-only + tenant-scoped; ward/room/bed add with duplicate rules + audit counts; foreign and inactive-ward parents rejected + toggle; board counts, tenant scope, inactive ward hidden, receptionist read-only, lab 403; bed status roles (doctor 403), invalid value 400, no-op not audited, foreign 404, GET 405. Suite: 37 tests
   - Not covered yet: no occupancy (needs admissions — next task); no renaming/moving rooms or beds; no bed type, gender or tariff (billing M6 will need a bed/room category); deactivating a ward does not check for patients in it yet (add once admissions exist); board does not auto-refresh
-- [ ] Admission, transfer, discharge; discharge summary
+- [x] **Admission, transfer, discharge; discharge summary** (branch `feat/m1-foundation`, 2026-10-04)
+  - `ipd.Admission`: hospital, patient, current bed, attending doctor (an active doctor `Membership` of the hospital), reason, admitted by/at, then outcome (recovered / referred / LAMA / died), final diagnosis, course in hospital, discharge medications, follow-up, discharged by/at. Open while `discharged_at` is empty
+  - DB partial unique constraints: one open admission per patient and one per bed. Never deleted; `save()` on an existing row only accepts `update_fields` within the bed (transfer) and the discharge fields
+  - `ipd.Transfer` (append-only): from bed, to bed, moved by/at — the bed history of a stay
+  - Occupancy is derived, not stored: a free bed = active ward + status available + no open admission (`free_beds()` in `ipd/forms.py`, using a subquery — `exclude(admissions__…isnull=True)` would also drop never-used beds through its LEFT JOIN). Admit and transfer re-check the chosen bed under a row lock (`select_for_update`); a lost race shows a form error / 400 instead of double-booking
+  - New permissions: `ipd.admit` (admin, receptionist, doctor), `ipd.transfer` (doctor, nurse), `ipd.discharge` (doctor). Admission page and discharge summary use `consultation.view` (doctor, nurse); another hospital's admission is 404
+  - `/ipd/admit/<patient>/` (patient page has an "Admit" link and an admissions table; a patient already in hospital sees "Already admitted"). `/ipd/admissions/<id>/` shows the stay, bed moves, and the transfer / discharge forms by role. Transfer and discharge set the vacated bed to "cleaning"
+  - Discharge needs outcome + final diagnosis (400 otherwise, and 400 when already discharged); redirects to `/ipd/admissions/<id>/summary/`, a printable discharge summary (400 before discharge)
+  - Bed board shows occupied beds in blue with the patient's MRN and name (linked to the admission for doctors/nurses) and "N occupied · N of M available" per ward; an occupied bed's status cannot be changed (400) and a ward with patients cannot be deactivated (400)
+  - `ipd.admission.add`, `ipd.admission.transfer`, `ipd.admission.discharge`, `ipd.admission.view`, `ipd.discharge_summary.view` write an `AuditEvent`
+  - Tests (`ipd/tests.py`, +3): admit + board occupancy + bed/patient double-booking + foreign/non-doctor/non-free choices + occupied bed and ward guards; transfer + discharge + summary + re-admission + audit; roles, tenant scope, model-level freeze, DB constraint. Suite: 40 tests
+  - Not covered yet: admit/transfer races are untested under real concurrency (SQLite); discharge is any doctor of the hospital, not only the attending one; no change of attending doctor; no link from an OPD visit to the admission; discharge medications are free text (not a prescription); no bed charges (billing M6); a discharge cannot be corrected or reversed
 - [ ] Nursing notes and vitals charting
 
 ## Milestone 4 — Lab

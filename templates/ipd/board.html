@@ -8,13 +8,20 @@
   .bed.available { background: #e8f5e9; }
   .bed.cleaning { background: #fff8e1; }
   .bed.out_of_service { background: #eee; color: #666; }
+  .bed.occupied { background: #e3f2fd; }
 </style>
 {% for ward, info in wards.items %}
-  <h2>{{ ward.name }} <small>{{ info.available }} of {{ info.total }} available</small></h2>
+  <h2>{{ ward.name }} <small>{{ info.occupied }} occupied · {{ info.available }} of {{ info.total }} available</small></h2>
   {% for room, beds in info.rooms.items %}
     <h3>{{ room.name }}</h3>
     <div class="beds">
       {% for bed in beds %}
+        {% if bed.admission %}
+        <div class="bed occupied">
+          <strong>{{ bed.label }}</strong> · Occupied<br>
+          {% if can_view_stay %}<a href="{% url 'admission_detail' bed.admission.pk %}">{{ bed.admission.patient.mrn }} {{ bed.admission.patient.full_name }}</a>{% else %}{{ bed.admission.patient.mrn }} {{ bed.admission.patient.full_name }}{% endif %}
+        </div>
+        {% else %}
         <div class="bed {{ bed.status }}">
           <strong>{{ bed.label }}</strong> · {{ bed.get_status_display }}
           {% if can_set_status %}
@@ -27,6 +34,7 @@
             </form>
           {% endif %}
         </div>
+        {% endif %}
       {% endfor %}
     </div>
   {% endfor %}

@@ -22,6 +22,11 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 - Doctors record the consultation (vitals, complaint, diagnosis, notes) for
   their own visits; doctors and nurses can read it. Entries are append-only: a
   correction is a new entry with a reason, and the earlier one stays visible.
+- IPD: admins set up wards, rooms and beds (`/ipd/setup/`); `/ipd/board/` shows
+  every bed and who is in it. Reception or doctors admit from the patient page,
+  nurses or doctors move a patient to another bed, and a doctor discharges with
+  a printable discharge summary. One open stay per patient and per bed is
+  enforced by the database.
 
 ## Run locally
 ```bash

@@ -7,4 +7,9 @@ urlpatterns = [
     path("wards/<int:pk>/toggle/", views.ward_toggle, name="ward_toggle"),
     path("board/", views.board, name="ipd_board"),
     path("beds/<int:pk>/status/", views.bed_status, name="bed_status"),
+    path("admit/<int:patient_pk>/", views.admit, name="admit"),
+    path("admissions/<int:pk>/", views.admission_detail, name="admission_detail"),
+    path("admissions/<int:pk>/transfer/", views.admission_transfer, name="admission_transfer"),
+    path("admissions/<int:pk>/discharge/", views.admission_discharge, name="admission_discharge"),
+    path("admissions/<int:pk>/summary/", views.discharge_summary, name="discharge_summary"),
 ]

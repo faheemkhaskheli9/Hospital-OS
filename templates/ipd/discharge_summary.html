@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Discharge summary · {{ a.patient.mrn }}</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+    th { text-align: left; vertical-align: top; padding-right: 12px; }
+    @media print { .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <h1>{{ request.hospital.name }}</h1>
+  <h2>Discharge summary</h2>
+  <p><strong>{{ a.patient.full_name }}</strong> · MRN {{ a.patient.mrn }} · {{ a.patient.get_sex_display }}{% if a.patient.date_of_birth %} · DOB {{ a.patient.date_of_birth }}{% endif %}</p>
+  <table>
+    <tr><th>Admitted</th><td>{{ a.admitted_at|date:"d M Y H:i" }}</td></tr>
+    <tr><th>Discharged</th><td>{{ a.discharged_at|date:"d M Y H:i" }}</td></tr>
+    <tr><th>Attending doctor</th><td>Dr {{ a.doctor.user.get_full_name|default:a.doctor.user.get_username }}</td></tr>
+    <tr><th>Ward / bed</th><td>{{ a.bed }}{% for t in transfers %}{% if forloop.first %} (moved from {% endif %}{{ t.from_bed }}{% if not forloop.last %}, {% else %}){% endif %}{% endfor %}</td></tr>
+    <tr><th>Reason for admission</th><td>{{ a.reason|linebreaksbr }}</td></tr>
+    <tr><th>Final diagnosis</th><td>{{ a.final_diagnosis|linebreaksbr }}</td></tr>
+    <tr><th>Course in hospital</th><td>{{ a.hospital_course|default:"—"|linebreaksbr }}</td></tr>
+    <tr><th>Medications on discharge</th><td>{{ a.discharge_medications|default:"—"|linebreaksbr }}</td></tr>
+    <tr><th>Follow-up</th><td>{{ a.follow_up|default:"—"|linebreaksbr }}</td></tr>
+    <tr><th>Outcome</th><td>{{ a.get_outcome_display }}</td></tr>
+  </table>
+  <p class="no-print"><button onclick="window.print()">Print</button> <a href="{% url 'admission_detail' a.pk %}">Back</a></p>
+</body>
+</html>

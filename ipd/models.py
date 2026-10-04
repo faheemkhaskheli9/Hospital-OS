@@ -1,6 +1,7 @@
+from django.conf import settings
 from django.db import models
 
-from hospitals.models import Hospital
+from hospitals.models import Hospital, Membership
 
 
 class Ward(models.Model):
@@ -32,8 +33,8 @@ class Room(models.Model):
 
 
 class Bed(models.Model):
-    """Beds are never deleted (admissions will point at them); a broken or retired bed goes out of service.
-    Occupancy is not a status here: it will come from the bed's open admission."""
+    """Beds are never deleted (admissions point at them); a broken or retired bed goes out of service.
+    Occupancy is not a status here: it comes from the bed's open admission."""
 
     class Status(models.TextChoices):
         AVAILABLE = "available", "Available"
@@ -51,3 +52,70 @@ class Bed(models.Model):
 
     def __str__(self):
         return f"{self.room} · {self.label}"
+
+
+class Admission(models.Model):
+    """One inpatient stay. `bed` is the current bed (moves are kept in `Transfer`); open while
+    `discharged_at` is empty. Never deleted, and only the bed and discharge fields change after admission."""
+
+    class Outcome(models.TextChoices):
+        RECOVERED = "recovered", "Recovered / improved"
+        REFERRED = "referred", "Referred to another facility"
+        LAMA = "lama", "Left against medical advice"
+        DIED = "died", "Died"
+
+    DISCHARGE_FIELDS = ["outcome", "final_diagnosis", "hospital_course", "discharge_medications", "follow_up", "discharged_by", "discharged_at"]
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="admissions")
+    patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="admissions")
+    bed = models.ForeignKey(Bed, on_delete=models.PROTECT, related_name="admissions")
+    doctor = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="admissions", verbose_name="attending doctor")
+    reason = models.TextField("reason for admission")
+    admitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    admitted_at = models.DateTimeField(auto_now_add=True)
+    outcome = models.CharField(max_length=16, choices=Outcome.choices, blank=True)
+    final_diagnosis = models.TextField(blank=True)
+    hospital_course = models.TextField("course in hospital", blank=True)
+    discharge_medications = models.TextField("medications on discharge", blank=True)
+    follow_up = models.TextField("follow-up instructions", blank=True)
+    discharged_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    discharged_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-admitted_at"]
+        # The database itself refuses a second open stay for a patient or a second patient in a bed.
+        constraints = [
+            models.UniqueConstraint(fields=["patient"], condition=models.Q(discharged_at__isnull=True), name="one_open_admission_per_patient"),
+            models.UniqueConstraint(fields=["bed"], condition=models.Q(discharged_at__isnull=True), name="one_open_admission_per_bed"),
+        ]
+
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        if self.pk is not None and not (fields and set(fields) <= {"bed", *self.DISCHARGE_FIELDS}):
+            raise ValueError("An admission only changes its bed (transfer) or its discharge fields.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Admissions are never deleted.")
+
+
+class Transfer(models.Model):
+    """A bed move during an admission. Append-only."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="+")
+    admission = models.ForeignKey(Admission, on_delete=models.PROTECT, related_name="transfers")
+    from_bed = models.ForeignKey(Bed, on_delete=models.PROTECT, related_name="+")
+    to_bed = models.ForeignKey(Bed, on_delete=models.PROTECT, related_name="+")
+    moved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    moved_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["pk"]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError("Transfers are append-only.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Transfers are append-only.")

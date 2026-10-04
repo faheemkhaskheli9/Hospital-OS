@@ -25,5 +25,19 @@
     <tr><td colspan="5">No OPD visits.</td></tr>
   {% endfor %}
 </table>
+
+<h2>Admissions</h2>
+{% if can_admit %}<p><a href="{% url 'admit' patient.pk %}">Admit</a></p>{% endif %}
+<table>
+  <tr><th>Admitted</th><th>Bed</th><th>Discharged</th></tr>
+  {% for a in admissions %}
+    <tr>
+      <td>{% if can_view_notes %}<a href="{% url 'admission_detail' a.pk %}">{{ a.admitted_at }}</a>{% else %}{{ a.admitted_at }}{% endif %}</td>
+      <td>{{ a.bed }}</td><td>{{ a.discharged_at|default:"In hospital" }}{% if a.discharged_at %} · {{ a.get_outcome_display }}{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="3">No admissions.</td></tr>
+  {% endfor %}
+</table>
 <p><a href="{% url 'patient_list' %}">Back to patients</a></p>
 {% endblock %}

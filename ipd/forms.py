@@ -1,6 +1,8 @@
 from django import forms
 
-from .models import Bed, Room, Ward
+from hospitals.models import Membership
+
+from .models import Admission, Bed, Room, Ward
 
 
 class WardForm(forms.ModelForm):
@@ -71,3 +73,44 @@ class BedsForm(forms.Form):
 
 class BedStatusForm(forms.Form):
     status = forms.ChoiceField(choices=Bed.Status.choices)
+
+
+def free_beds(hospital):
+    """Beds a patient can be put in now: active ward, marked available, no open admission."""
+    return Bed.objects.select_related("room__ward").filter(
+        hospital=hospital, room__ward__is_active=True, status=Bed.Status.AVAILABLE,
+    # Not `.exclude(admissions__discharged_at__isnull=True)`: its LEFT JOIN also excludes never-used beds.
+    ).exclude(pk__in=Admission.objects.filter(discharged_at__isnull=True).values("bed"))
+
+
+class AdmissionForm(forms.ModelForm):
+    class Meta:
+        model = Admission
+        fields = ["bed", "doctor", "reason"]
+
+    def __init__(self, *args, hospital, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["bed"].queryset = free_beds(hospital)
+        self.fields["doctor"].queryset = Membership.objects.select_related("user").filter(
+            hospital=hospital, role=Membership.Role.DOCTOR, is_active=True,
+        ).order_by("user__username")
+        self.fields["doctor"].label_from_instance = lambda m: m.user.get_full_name() or m.user.get_username()
+
+
+class TransferForm(forms.Form):
+    to_bed = forms.ModelChoiceField(queryset=Bed.objects.none(), label="Move to bed")
+
+    def __init__(self, *args, hospital, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["to_bed"].queryset = free_beds(hospital)
+
+
+class DischargeForm(forms.ModelForm):
+    class Meta:
+        model = Admission
+        fields = ["outcome", "final_diagnosis", "hospital_course", "discharge_medications", "follow_up"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["outcome"].required = True
+        self.fields["final_diagnosis"].required = True
