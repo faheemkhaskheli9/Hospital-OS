@@ -43,7 +43,7 @@ class AmendForm(ResultForm):
 class LabTestForm(forms.ModelForm):
     class Meta:
         model = LabTest
-        fields = ["code", "name", "sample", "unit", "ref_low", "ref_high", "ref_text"]
+        fields = ["code", "name", "sample", "unit", "ref_low", "ref_high", "ref_text", "crit_low", "crit_high"]
 
     def __init__(self, *args, hospital, **kwargs):
         super().__init__(*args, **kwargs)
@@ -62,4 +62,11 @@ class LabTestForm(forms.ModelForm):
             self.add_error("ref_high", "Must not be below the reference low.")
         if (low is not None or high is not None) and data.get("ref_text", "").strip():
             self.add_error("ref_text", "Give a numeric range or reference text, not both.")
+        crit_low, crit_high = data.get("crit_low"), data.get("crit_high")
+        if crit_low is not None and crit_high is not None and crit_low >= crit_high:
+            self.add_error("crit_high", "Must be above the critical low.")
+        if crit_low is not None and low is not None and crit_low >= low:
+            self.add_error("crit_low", "Must be below the reference low.")
+        if crit_high is not None and high is not None and crit_high <= high:
+            self.add_error("crit_high", "Must be above the reference high.")
         return data

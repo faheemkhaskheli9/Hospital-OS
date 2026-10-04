@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Critical results{% endblock %}
+{% block content %}
+<h1>Critical results</h1>
+<p>Results at or beyond a test's critical limit that no doctor or nurse has acknowledged yet, oldest first.
+  Acknowledge once you have seen the result and acted on it; your name and the time are recorded.</p>
+<table>
+  <tr><th>Reported</th><th>Patient</th><th>From</th><th>Test</th><th>Result</th><th>Flag</th><th>Ordered by</th><th></th></tr>
+  {% for i in items %}
+    <tr>
+      <td>{{ i.reported_at|date:"d M H:i" }} by {{ i.reported_by|default:"—" }}</td>
+      <td>{{ i.order.patient.mrn }} {{ i.order.patient.full_name }}</td>
+      <td>{% if i.order.admission %}{{ i.order.admission.bed }}{% else %}OPD{% endif %}</td>
+      <td>{{ i.test.code }} · {{ i.test.name }}</td>
+      <td>{{ i.result }}</td>
+      <td style="color:#b00020;font-weight:bold">{{ i.flag }}</td>
+      <td>{{ i.order.ordered_by|default:"—" }}</td>
+      <td><a href="{% url 'lab_report' i.order_id %}">Report</a>
+        <form method="post" action="{% url 'lab_item_acknowledge' i.pk %}" style="display:inline">{% csrf_token %}<button>Acknowledge</button></form></td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="8">No unacknowledged critical results.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

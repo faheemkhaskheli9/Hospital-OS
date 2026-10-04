@@ -28,6 +28,12 @@
         <td>{% if i.status == "reported" %}{{ i.reference }}{% endif %}</td>
         <td>
           {% if i.status == "reported" %}Reported {{ i.reported_at|date:"d M Y H:i" }} by {{ i.reported_by|default:"—" }}
+            {% if i.is_critical %}<br><strong class="flag">CRITICAL</strong>
+              {% if i.critical_ack_at %}— acknowledged {{ i.critical_ack_at|date:"d M Y H:i" }} by {{ i.critical_ack_by|default:"—" }}
+              {% else %}— not yet acknowledged{% if can_ack %}
+                <form class="no-print" method="post" action="{% url 'lab_item_acknowledge' i.pk %}" style="display:inline">{% csrf_token %}<input type="hidden" name="next" value="report"><button>Acknowledge</button></form>{% endif %}
+              {% endif %}
+            {% endif %}
             {% for a in i.amendments.all %}<br><strong>Amended</strong> {{ a.amended_at|date:"d M Y H:i" }} by {{ a.amended_by|default:"—" }}: was {{ a.previous|default:"—" }} ({{ a.reason }}){% endfor %}
             {% if can_amend %}<br><a class="no-print" href="{% url 'lab_item_amend' i.pk %}">Amend result</a>{% endif %}
           {% elif i.status == "cancelled" %}Cancelled: {{ i.cancel_reason }}

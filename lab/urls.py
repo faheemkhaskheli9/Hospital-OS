@@ -14,5 +14,7 @@ urlpatterns = [
     path("items/<int:pk>/result/", views.item_result, name="lab_item_result"),
     path("items/<int:pk>/amend/", views.item_amend, name="lab_item_amend"),
     path("items/<int:pk>/cancel/", views.item_cancel, name="lab_item_cancel"),
+    path("items/<int:pk>/acknowledge/", views.item_acknowledge, name="lab_item_acknowledge"),
+    path("critical/", views.critical, name="lab_critical"),
     path("orders/<int:pk>/", views.report, name="lab_report"),
 ]

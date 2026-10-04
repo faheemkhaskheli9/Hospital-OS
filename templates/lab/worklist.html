@@ -12,7 +12,7 @@
       <td>{% if i.order.admission %}{{ i.order.admission.bed }}{% else %}OPD{% endif %}</td>
       <td>{{ i.test.code }} · {{ i.test.name }}</td>
       <td>{{ i.test.get_sample_display }}</td>
-      <td>{{ i.get_status_display }}</td>
+      <td>{{ i.get_status_display }}{% if i.is_critical %} <strong style="color:#b00020">CRITICAL {{ i.flag }}</strong>{% endif %}</td>
       <td>
         {% if i.status == "ordered" %}<form method="post" action="{% url 'lab_item_collect' i.pk %}" style="display:inline">{% csrf_token %}<button>Sample collected</button></form>{% endif %}
         {% if can_work and i.status == "collected" %}<form method="post" action="{% url 'lab_item_receive' i.pk %}" style="display:inline">{% csrf_token %}<button>Received in lab</button></form>{% endif %}

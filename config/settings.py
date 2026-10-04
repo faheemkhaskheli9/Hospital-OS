@@ -45,6 +45,7 @@ TEMPLATES = [{
         "django.template.context_processors.request",
         "django.contrib.auth.context_processors.auth",
         "django.contrib.messages.context_processors.messages",
+        "lab.context_processors.critical_results",
     ]},
 }]
 WSGI_APPLICATION = "config.wsgi.application"

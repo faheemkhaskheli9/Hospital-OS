@@ -13,7 +13,7 @@ from ipd.models import Admission
 from opd.models import Visit
 
 from .forms import AmendForm, LabOrderForm, LabTestForm, ResultForm
-from .models import LabOrder, LabOrderItem, LabResultAmendment, LabTest
+from .models import UNACKNOWLEDGED_CRITICAL, LabOrder, LabOrderItem, LabResultAmendment, LabTest
 
 Status = LabOrderItem.Status
 
@@ -143,9 +143,10 @@ def item_result(request, pk):
             item = form.save(commit=False)
             test = item.test
             item.unit, item.ref_low, item.ref_high, item.ref_text = test.unit, test.ref_low, test.ref_high, test.ref_text
+            item.crit_low, item.crit_high = test.crit_low, test.crit_high
             item.status, item.reported_by, item.reported_at = Status.REPORTED, request.user, timezone.now()
             item.save(update_fields=["result_value", "result_text", "unit", "ref_low", "ref_high", "ref_text",
-                                     "status", "reported_by", "reported_at"])
+                                     "crit_low", "crit_high", "status", "reported_by", "reported_at"])
             AuditEvent.record(request, "lab.result.add", item)
         return redirect("lab_worklist")
     return render(request, "lab/result.html", {"form": form, "item": item})
@@ -167,7 +168,9 @@ def item_amend(request, pk):
                 return HttpResponseBadRequest("This result was amended meanwhile; reload and check it first.")
             LabResultAmendment.objects.create(item=item, previous_value=previous[0], previous_text=previous[1],
                                               reason=form.cleaned_data["reason"], amended_by=request.user)
-            form.save(commit=False).save(update_fields=["result_value", "result_text"])
+            item = form.save(commit=False)
+            item.critical_ack_by = item.critical_ack_at = None  # a new value needs a fresh look if it is critical
+            item.save(update_fields=["result_value", "result_text", "critical_ack_by", "critical_ack_at"])
             AuditEvent.record(request, "lab.result.amend", item)
         return redirect("lab_report", item.order_id)
     return render(request, "lab/result.html", {"form": form, "item": item, "amend": True})
@@ -189,6 +192,31 @@ def item_cancel(request, pk):
     return redirect("lab_report", item.order_id)
 
 
+@require_perm("lab.critical")
+def critical(request):
+    """Critical results not yet acknowledged, oldest first, for every doctor and nurse of the hospital."""
+    items = LabOrderItem.objects.filter(UNACKNOWLEDGED_CRITICAL, order__hospital=request.hospital).select_related(
+        "order__patient", "order__ordered_by", "order__admission__bed__room__ward", "test", "reported_by",
+    ).order_by("reported_at")
+    return render(request, "lab/critical.html", {"items": items})
+
+
+@require_perm("lab.critical")
+@require_POST
+def item_acknowledge(request, pk):
+    """A doctor or nurse records that they have seen a critical result (and acted on it)."""
+    with transaction.atomic():
+        item = _locked_item(request, pk)
+        if not LabOrderItem.objects.filter(UNACKNOWLEDGED_CRITICAL, pk=item.pk).exists():
+            return HttpResponseBadRequest("Only an unacknowledged critical result can be acknowledged.")
+        item.critical_ack_by, item.critical_ack_at = request.user, timezone.now()
+        item.save(update_fields=["critical_ack_by", "critical_ack_at"])
+        AuditEvent.record(request, "lab.critical.acknowledge", item)
+    if request.POST.get("next") == "report":
+        return redirect("lab_report", item.order_id)
+    return redirect("lab_critical")
+
+
 @require_perm("lab.report")
 def report(request, pk):
     """Printable lab report of one order; tests not yet reported show their status."""
@@ -200,7 +228,8 @@ def report(request, pk):
     AuditEvent.record(request, "lab.report.view", lab_order)
     return render(request, "lab/report.html", {
         "o": lab_order,
-        "items": lab_order.items.select_related("test", "reported_by", "cancelled_by").prefetch_related("amendments__amended_by"),
+        "items": lab_order.items.select_related("test", "reported_by", "cancelled_by", "critical_ack_by").prefetch_related("amendments__amended_by"),
+        "can_ack": has_perm(request.membership, "lab.critical"),
         "can_cancel": has_perm(request.membership, "lab.cancel"),
         "can_amend": has_perm(request.membership, "lab.work"),
     })

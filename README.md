@@ -41,7 +41,10 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   tests from a consultation or an admission; nurses and lab techs move each
   sample through `/lab/worklist/` (collected → received → result), and
   `/lab/orders/<id>/` is the printable report with high/low flags. A result
-  keeps the reference range it was read against.
+  keeps the reference range it was read against. A test can have critical
+  (panic) limits; a result beyond one is flagged LL/HH and shows in red as
+  "Critical results (N)" in every doctor's and nurse's header until one of
+  them acknowledges it at `/lab/critical/` (audited).
 - Pharmacy: admins and pharmacists keep the medicine catalogue
   (`/pharmacy/medicines/`); pharmacists receive stock into batches with an
   expiry date and adjust it with a reason. Stock on hand is the sum of an

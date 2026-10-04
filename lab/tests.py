@@ -2,7 +2,7 @@ from datetime import time
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -196,6 +196,58 @@ class LabOrderTests(TestCase):
             amendment.save()
         with self.assertRaises(ValueError):
             amendment.delete()
+
+    def test_critical_limits_alert_and_acknowledge(self):
+        # catalogue: limits must sit outside the reference range and low below high
+        self.client.force_login(self.member("boss", self.a, Role.ADMIN).user)
+        edit = lambda **data: self.client.post(reverse("lab_test_edit", args=[self.hb.pk]), {
+            "code": "HB", "name": "Haemoglobin", "sample": "blood", "unit": "g/dL", "ref_low": "13.5", "ref_high": "17.5",
+            "ref_text": "", "crit_low": "", "crit_high": "", **data})
+        self.assertContains(edit(crit_low="14"), "Must be below the reference low")
+        self.assertContains(edit(crit_high="17"), "Must be above the reference high")
+        self.assertRedirects(edit(crit_low="7", crit_high="20"), reverse("lab_setup"))
+        self.assertNotContains(self.client.get(reverse("lab_setup")), "Critical results")  # admins do not get the alert
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            LabTest.objects.create(hospital=self.a, code="BAD", name="x", sample="blood", crit_low=5, crit_high=5)
+        # a reported 6.5 snapshots the limits and is critical; 12 is only low
+        order = LabOrder.objects.create(hospital=self.a, patient=self.patient, admission=self.stay, ordered_by=self.doc.user)
+        hb, hb2 = (LabOrderItem.objects.create(order=order, test=self.hb, status="received") for _ in range(2))
+        self.client.force_login(self.tech.user)
+        self.client.post(reverse("lab_item_result", args=[hb.pk]), {"result_value": "6.5"})
+        self.client.post(reverse("lab_item_result", args=[hb2.pk]), {"result_value": "12"})
+        hb.refresh_from_db()
+        hb2.refresh_from_db()
+        self.assertEqual((hb.flag, hb.crit_low, hb2.flag), ("LL", Decimal("7"), "L"))
+        self.assertContains(self.client.get(reverse("lab_worklist")), "CRITICAL LL")
+        self.assertEqual(self.client.get(reverse("lab_critical")).status_code, 403)  # lab techs report, clinicians acknowledge
+        self.assertEqual(self.client.post(reverse("lab_item_acknowledge", args=[hb.pk])).status_code, 403)
+        # the nurse sees the count in the header and the result on the list
+        self.client.force_login(self.nurse.user)
+        page = self.client.get(reverse("lab_critical"))
+        self.assertContains(page, "Critical results (1)")
+        self.assertContains(page, "6.5 g/dL")
+        self.assertEqual(self.client.post(reverse("lab_item_acknowledge", args=[hb2.pk])).status_code, 400)  # not critical
+        self.client.force_login(self.member("bnurse", self.b, Role.NURSE).user)
+        self.assertNotContains(self.client.get(reverse("lab_critical")), "6.5 g/dL")  # other hospital
+        self.assertEqual(self.client.post(reverse("lab_item_acknowledge", args=[hb.pk])).status_code, 404)
+        # the doctor acknowledges from the report; a second acknowledgement is refused
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.get(reverse("lab_report", args=[order.pk])), "not yet acknowledged")
+        url = reverse("lab_item_acknowledge", args=[hb.pk])
+        self.assertRedirects(self.client.post(url, {"next": "report"}), reverse("lab_report", args=[order.pk]))
+        self.assertEqual(self.client.post(url).status_code, 400)
+        hb.refresh_from_db()
+        self.assertEqual(hb.critical_ack_by, self.doc.user)
+        self.assertContains(self.client.get(reverse("lab_report", args=[order.pk])), "acknowledged")
+        self.assertNotContains(self.client.get(reverse("lab_critical")), "Critical results (")
+        self.assertEqual(AuditEvent.objects.filter(action="lab.critical.acknowledge", object_id=str(hb.pk)).count(), 1)
+        # amending to another critical value needs a fresh acknowledgement
+        self.client.force_login(self.tech.user)
+        self.client.post(reverse("lab_item_amend", args=[hb.pk]), {"result_value": "6.0", "result_text": "", "reason": "Recheck", "amendments": 0})
+        hb.refresh_from_db()
+        self.assertEqual((hb.flag, hb.critical_ack_at), ("LL", None))
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.get(reverse("lab_critical")), "Critical results (1)")
 
     def test_cancel_roles_tenant_scope_and_freeze(self):
         order = LabOrder.objects.create(hospital=self.a, patient=self.patient, admission=self.stay)
