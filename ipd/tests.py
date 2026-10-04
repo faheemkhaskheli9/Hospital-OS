@@ -196,6 +196,7 @@ class AdmissionTests(TestCase):
         summary = self.client.get(reverse("discharge_summary", args=[stay.pk]))
         self.assertContains(summary, "Typhoid")
         self.assertContains(summary, "moved from")
+        self.assertContains(summary, "Allergy status not recorded")
         self.assertEqual(self.client.post(discharge, {"outcome": "died", "final_diagnosis": "x"}).status_code, 400)
         self.assertEqual(self.client.post(url, {"to_bed": self.bed1.pk}).status_code, 400)  # discharged stay cannot move
         for action in ("ipd.admission.transfer", "ipd.admission.discharge", "ipd.admission.view", "ipd.discharge_summary.view"):

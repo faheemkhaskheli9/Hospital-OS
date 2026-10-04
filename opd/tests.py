@@ -327,6 +327,7 @@ class PrescriptionTests(TestCase):
         page = self.client.get(reverse("prescription_print", args=[rx.pk]))
         self.assertContains(page, "Three times daily")
         self.assertContains(page, "after meals")
+        self.assertContains(page, "Allergy status not recorded")
         self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.view", object_id=str(rx.pk)).exists())
         # cancelling needs a reason and happens once
         self.assertEqual(self.client.post(reverse("prescription_cancel", args=[rx.pk]), {"reason": " "}).status_code, 400)
@@ -352,6 +353,7 @@ class PrescriptionTests(TestCase):
         self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), data), reverse("consultation", args=[v.pk]))
         rx = Prescription.objects.last()
         self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.allergy_override", object_id=str(rx.pk)).exists())
+        self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])), "<strong>Allergies:</strong> Penicillin")
 
     def test_validation(self):
         v = self.consulted()

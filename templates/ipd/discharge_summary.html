@@ -13,6 +13,7 @@
   <h1>{{ request.hospital.name }}</h1>
   <h2>Discharge summary</h2>
   <p><strong>{{ a.patient.full_name }}</strong> · MRN {{ a.patient.mrn }} · {{ a.patient.get_sex_display }}{% if a.patient.date_of_birth %} · DOB {{ a.patient.date_of_birth }}{% endif %}</p>
+  {% include "patients/_allergy_banner.html" with patient=a.patient %}
   <table>
     <tr><th>Admitted</th><td>{{ a.admitted_at|date:"d M Y H:i" }}</td></tr>
     <tr><th>Discharged</th><td>{{ a.discharged_at|date:"d M Y H:i" }}</td></tr>
