@@ -40,10 +40,36 @@ class Patient(models.Model):
         return self.allergies.filter(removed_at__isnull=True)
 
     def allergy_matches(self, *names):
-        """Active allergies whose substance appears in any of `names` (case-insensitive)."""
-        # ponytail: substring match on free text; a drug-class map (penicillin -> amoxicillin) is the upgrade
+        """Active allergies whose substance, or a drug class it belongs to (`ALLERGY_CLASSES`), appears in
+        any of `names` (case-insensitive)."""
         names = [n.lower() for n in names if n]
-        return [a for a in self.active_allergies if any(a.substance.lower() in n for n in names)]
+        return [a for a in self.active_allergies if any(t in n for t in allergy_terms(a.substance) for n in names)]
+
+
+# Drug classes for allergy matching. An allergy whose substance contains any term of a class also matches
+# every medicine name containing any term of it: "Penicillin" warns on Amoxicillin, "Amoxicillin" on
+# Ampicillin, "Sulfa" on Co-trimoxazole. Name stems ("cillin", "cef") cover a class without listing brands.
+# ponytail: a short hand-kept list of the common cross-reacting classes, matched on name text; cross-class
+# reactions (penicillin -> cephalosporin) and brand names are not covered - a drug database is the upgrade
+ALLERGY_CLASSES = (
+    ("penicillin", "cillin", "co-amoxiclav"),
+    ("cephalosporin", "cef", "ceph"),
+    ("sulfa", "sulpha", "sulfonamide", "co-trimoxazole", "cotrimoxazole"),
+    ("quinolone", "floxacin"),
+    ("macrolide", "thromycin"),
+    ("tetracycline", "cycline"),
+    ("nsaid", "aspirin", "ibuprofen", "diclofenac", "naproxen", "mefenamic", "ketorolac", "piroxicam", "meloxicam"),
+)
+
+
+def allergy_terms(substance):
+    """The lower-cased texts an allergy to `substance` matches: the substance plus its classes' terms."""
+    substance = substance.lower()
+    terms = {substance}
+    for cls in ALLERGY_CLASSES:
+        if any(t in substance for t in cls):
+            terms.update(cls)
+    return terms
 
 
 class Allergy(models.Model):

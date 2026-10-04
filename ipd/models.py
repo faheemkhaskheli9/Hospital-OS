@@ -1,8 +1,7 @@
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
-from django.db.models import Exists, F, OuterRef
-from django.db.models.lookups import IContains
+from django.db.models import Exists, OuterRef
 
 from hospitals.models import Hospital, Membership
 from opd.models import PrescriptionItem, Vitals
@@ -188,15 +187,19 @@ class MedicationOrder(models.Model):
 
 
 def orders_needing_allergy_review(hospital):
-    """Running orders of open stays with a `new_allergy_matches` hit, as one SQL query (same substring
-    rule) for the doctors' header count and review list. Stopping the order clears it."""
+    """Running orders of open stays with a `new_allergy_matches` hit, for the doctors' header count and
+    review list. Stopping the order clears it. SQL narrows to orders whose patient has any active allergy
+    recorded after the order; the name and drug-class match then runs through `new_allergy_matches`, so the
+    list can never disagree with the warnings nurses and pharmacists get."""
+    # ponytail: Python match over the narrowed orders (few: allergies recorded mid-stay); move the class
+    # map into SQL if the header count ever shows up in query timings
     newer = Allergy.objects.filter(
-        IContains(OuterRef("medicine__name"), F("substance")),
         patient=OuterRef("admission__patient"), removed_at__isnull=True, recorded_at__gt=OuterRef("ordered_at"),
     )
-    return MedicationOrder.objects.filter(
+    candidates = MedicationOrder.objects.filter(
         Exists(newer), hospital=hospital, stopped_at__isnull=True, admission__discharged_at__isnull=True,
-    )
+    ).select_related("admission__patient", "medicine")
+    return MedicationOrder.objects.filter(pk__in=[o.pk for o in candidates if o.new_allergy_matches()])
 
 
 class MedicationAdministration(models.Model):

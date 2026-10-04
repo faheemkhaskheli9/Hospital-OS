@@ -4,7 +4,7 @@ from django.urls import reverse
 
 from hospitals.models import AuditEvent, Hospital, Membership
 
-from .models import Allergy, Patient
+from .models import Allergy, Patient, allergy_terms
 
 User = get_user_model()
 Role = Membership.Role
@@ -136,6 +136,8 @@ class FoundationTests(TestCase):
         self.assertEqual((allergy.hospital, allergy.substance, allergy.recorded_by), (self.a, "Penicillin", self.doctor))
         self.assertEqual([str(a) for a in p.allergy_matches("Amoxicillin", "Co-PENICILLIN V")], ["Penicillin (rash)"])
         self.assertEqual(p.allergy_matches("Paracetamol", None), [])
+        self.assertEqual(len(p.allergy_matches("Co-amoxiclav 625 mg")), 1)  # penicillin class
+        self.assertEqual(p.allergy_matches("Cephalexin"), [])  # cross-class reactions not covered
         with self.assertRaises(ValueError):
             allergy.save()
         with self.assertRaises(ValueError):
@@ -147,6 +149,19 @@ class FoundationTests(TestCase):
         self.assertEqual(p.allergy_matches("Penicillin"), [])
         self.assertContains(self.client.get(reverse("patient_detail", args=[p.pk])), "Entered in error")
         self.assertEqual(AuditEvent.objects.filter(action__startswith="patient.allergy.").count(), 2)
+
+    def test_allergy_terms_cover_drug_classes(self):
+        cases = [  # (allergy, medicine, matches)
+            ("Amoxicillin", "Ampicillin", True), ("Amoxicillin", "Flucloxacillin", True),
+            ("Cephalosporins", "Ceftriaxone", True), ("Cefixime", "Cephradine", True), ("Cefixime", "Amoxicillin", False),
+            ("Sulfa drugs", "Co-trimoxazole", True), ("Sulfa", "Sulfamethoxazole", True),
+            ("Ciprofloxacin", "Levofloxacin", True), ("Erythromycin", "Azithromycin", True),
+            ("Doxycycline", "Tetracycline", True), ("NSAIDs", "Diclofenac sodium", True), ("Aspirin", "Ibuprofen", True),
+            ("Paracetamol", "Ibuprofen", False), ("Ibuprofen", "Paracetamol", False),
+        ]
+        for substance, medicine, expected in cases:
+            with self.subTest(substance=substance, medicine=medicine):
+                self.assertEqual(any(t in medicine.lower() for t in allergy_terms(substance)), expected)
 
     def test_no_known_allergies_confirmed_and_cleared(self):
         p = Patient.objects.create(hospital=self.a, mrn="A-000009", full_name="Ali", sex="M")

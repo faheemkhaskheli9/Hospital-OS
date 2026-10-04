@@ -16,7 +16,8 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 - Allergies: doctors and nurses record them on the patient page (removed with a
   reason, never deleted). They show as a red banner on the consultation, admission
   and pharmacy pages, and prescribing or ordering a matching medicine needs an
-  explicit "still prescribe" tick, which is audited.
+  explicit "still prescribe" tick, which is audited. Matching covers common
+  drug classes, so a penicillin allergy also warns on amoxicillin.
 - An append-only audit log of patient registrations **and** views; hospital admins
   read it at `/audit/`, filtered by patient MRN, user, action or date.
 - Hospital admins manage staff (`/staff/`) and set up OPD departments and weekly

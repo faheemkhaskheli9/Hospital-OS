@@ -337,6 +337,9 @@ class AdmissionTests(TestCase):
         self.client.force_login(self.doc.user)
         Allergy.objects.filter(pk=allergy.pk).update(removed_at=timezone.now())
         self.assertNotContains(self.client.get(review), "Allergy review (")
+        cls = Allergy.objects.create(hospital=self.a, patient=self.p1, substance="Cephalosporins")  # class, not the name
+        self.assertContains(self.client.get(review), "Allergy review (1)")
+        Allergy.objects.filter(pk=cls.pk).update(removed_at=timezone.now())
         Allergy.objects.filter(pk=allergy.pk).update(removed_at=None)
         self.client.post(reverse("medication_stop", args=[order.pk]), {"reason": "Allergy"})
         self.assertNotContains(self.client.get(review), "Allergy review (")
