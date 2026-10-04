@@ -1,0 +1,3 @@
+{% with allergies=patient.active_allergies %}{% if allergies %}
+<p role="alert" style="color:#b00020"><strong>Allergies:</strong> {{ allergies|join:", " }}</p>
+{% endif %}{% endwith %}

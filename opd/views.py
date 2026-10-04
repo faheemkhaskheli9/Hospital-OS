@@ -140,14 +140,19 @@ def prescribe(request, pk):
     if not visit.consultations.exists():
         return HttpResponseBadRequest("Record the consultation before prescribing.")
     formset = PrescriptionItemFormSet(request.POST or None)
+    allergy_matches = []
     if formset.is_bound and formset.is_valid():
-        with transaction.atomic():
-            prescription = Prescription.objects.create(hospital=request.hospital, visit=visit, written_by=request.user)
-            formset.instance = prescription
-            formset.save()
-            AuditEvent.record(request, "opd.prescription.add", prescription)
-        return redirect("consultation", visit.pk)
-    return render(request, "opd/prescribe.html", {"visit": visit, "formset": formset})
+        allergy_matches = visit.patient.allergy_matches(*(f.cleaned_data.get("medicine") for f in formset.forms))
+        if not allergy_matches or request.POST.get("confirm_allergy"):
+            with transaction.atomic():
+                prescription = Prescription.objects.create(hospital=request.hospital, visit=visit, written_by=request.user)
+                formset.instance = prescription
+                formset.save()
+                AuditEvent.record(request, "opd.prescription.add", prescription)
+                if allergy_matches:
+                    AuditEvent.record(request, "opd.prescription.allergy_override", prescription)
+            return redirect("consultation", visit.pk)
+    return render(request, "opd/prescribe.html", {"visit": visit, "formset": formset, "allergy_matches": allergy_matches})
 
 
 @require_perm("opd.prescribe")

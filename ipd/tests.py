@@ -4,7 +4,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from hospitals.models import AuditEvent, Hospital, Membership
-from patients.models import Patient
+from patients.models import Allergy, Patient
 from pharmacy.models import Medicine
 
 from .models import Admission, Bed, MedicationOrder, Room, Ward
@@ -263,6 +263,22 @@ class AdmissionTests(TestCase):
         self.assertEqual(self.client.post(url, {"note": "late"}).status_code, 400)  # chart closed
         self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "Save chart entry")
         self.assertEqual(stay.nursing_entries.count(), 2)
+
+    def test_medication_order_allergy_warning(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        Allergy.objects.create(hospital=self.a, patient=self.p1, substance="ceftriax", reaction="hives")
+        med = Medicine.objects.create(hospital=self.a, name="Ceftriaxone", strength="1 g", form="injection")
+        order_url = reverse("medication_order", args=[stay.pk])
+        data = {"medicine": med.pk, "dose": "1 g IV", "frequency": "BD"}
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "ceftriax (hives)")
+        self.assertContains(self.client.post(order_url, data), "Allergy warning")
+        self.assertFalse(MedicationOrder.objects.exists())
+        self.assertRedirects(self.client.post(order_url, {**data, "confirm_allergy": "1"}), reverse("admission_detail", args=[stay.pk]))
+        order = MedicationOrder.objects.get()
+        self.assertTrue(AuditEvent.objects.filter(action="ipd.medication.allergy_override", object_id=str(order.pk)).exists())
 
     def test_medication_orders_and_mar(self):
         self.client.force_login(self.rec.user)

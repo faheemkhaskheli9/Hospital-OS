@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from hospitals.models import AuditEvent, Hospital, Membership
-from patients.models import Patient
+from patients.models import Allergy, Patient
 
 from .models import Consultation, Department, DoctorLeave, DoctorSchedule, Prescription, PrescriptionItem, Visit
 
@@ -336,6 +336,22 @@ class PrescriptionTests(TestCase):
         self.assertEqual(rx.cancel_reason, "Wrong dose")
         self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.cancel", object_id=str(rx.pk)).exists())
         self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])), "Do not dispense")
+
+    def test_allergy_warning_needs_confirmation(self):
+        v = self.consulted()
+        Allergy.objects.create(hospital=self.a, patient=v.patient, substance="Penicillin")
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.get(reverse("consultation", args=[v.pk])), "Allergies:")
+        self.assertRedirects(self.prescribe(v), reverse("consultation", args=[v.pk]))  # Paracetamol: no match
+        rows = ({"medicine": "Amoxicillin (penicillin)", "dose": "500 mg", "frequency": "TDS", "duration_days": 5},)
+        self.assertContains(self.prescribe(v, rows), "Allergy warning")
+        self.assertEqual(Prescription.objects.count(), 1)
+        self.assertFalse(AuditEvent.objects.filter(action="opd.prescription.allergy_override").exists())
+        data = {"items-TOTAL_FORMS": 5, "items-INITIAL_FORMS": 0, "items-MIN_NUM_FORMS": 1, "items-MAX_NUM_FORMS": 1000,
+                "confirm_allergy": "1", **{f"items-0-{k}": val for k, val in rows[0].items()}}
+        self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), data), reverse("consultation", args=[v.pk]))
+        rx = Prescription.objects.last()
+        self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.allergy_override", object_id=str(rx.pk)).exists())
 
     def test_validation(self):
         v = self.consulted()

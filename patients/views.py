@@ -1,13 +1,16 @@
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q
+from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.http import require_POST
 
 from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
 
-from .forms import PatientForm
-from .models import Patient
+from .forms import AllergyForm, PatientForm
+from .models import Allergy, Patient
 
 
 @require_perm("patient.view")
@@ -61,15 +64,46 @@ def patient_register(request):
 
 
 @require_perm("patient.view")
-def patient_detail(request, pk):
+def patient_detail(request, pk, allergy_form=None, status=200):
     patient = get_object_or_404(Patient, pk=pk, hospital=request.hospital)
     AuditEvent.record(request, "patient.view", patient)
+    can_record_allergy = has_perm(request.membership, "allergy.record")
     return render(request, "patients/detail.html", {
         "patient": patient,
+        "allergies": patient.allergies.select_related("recorded_by", "removed_by"),
+        "can_record_allergy": can_record_allergy,
+        "allergy_form": allergy_form or (AllergyForm() if can_record_allergy else None),
         "visits": patient.visits.select_related("schedule__doctor__user", "schedule__department").order_by("-date", "-token"),
         "can_book": has_perm(request.membership, "opd.book"),
         "can_view_notes": has_perm(request.membership, "consultation.view"),
         "admissions": patient.admissions.select_related("bed__room__ward"),
         "can_admit": has_perm(request.membership, "ipd.admit"),
         "can_bill": has_perm(request.membership, "billing.view"),
-    })
+    }, status=status)
+
+
+@require_perm("allergy.record")
+@require_POST
+def allergy_add(request, pk):
+    patient = get_object_or_404(Patient, pk=pk, hospital=request.hospital)
+    form = AllergyForm(request.POST)
+    if not form.is_valid():
+        return patient_detail(request, pk, allergy_form=form, status=400)
+    allergy = form.save(commit=False)
+    allergy.hospital, allergy.patient, allergy.recorded_by = request.hospital, patient, request.user
+    allergy.save()
+    AuditEvent.record(request, "patient.allergy.add", allergy)
+    return redirect("patient_detail", pk=patient.pk)
+
+
+@require_perm("allergy.record")
+@require_POST
+def allergy_remove(request, pk):
+    allergy = get_object_or_404(Allergy, pk=pk, hospital=request.hospital)
+    reason = request.POST.get("reason", "").strip()[:200]
+    if allergy.removed_at or not reason:
+        return HttpResponseBadRequest("Only a current allergy can be removed, and a reason is required.")
+    allergy.removed_by, allergy.removed_at, allergy.remove_reason = request.user, timezone.now(), reason
+    allergy.save(update_fields=list(Allergy.REMOVE_FIELDS))
+    AuditEvent.record(request, "patient.allergy.remove", allergy)
+    return redirect("patient_detail", pk=allergy.patient_id)

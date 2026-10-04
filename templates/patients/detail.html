@@ -12,6 +12,29 @@
 </table>
 {% if can_bill %}<p><a href="{% url 'patient_charges' patient.pk %}">Charges</a></p>{% endif %}
 
+<h2>Allergies</h2>
+<table>
+  <tr><th>Substance</th><th>Reaction</th><th>Recorded</th><th></th></tr>
+  {% for al in allergies %}
+    <tr{% if al.removed_at %} style="color:#888"{% endif %}>
+      <td>{% if al.removed_at %}<s>{{ al.substance }}</s>{% else %}<strong style="color:#b00020">{{ al.substance }}</strong>{% endif %}</td>
+      <td>{{ al.reaction|default:"—" }}</td>
+      <td>{{ al.recorded_at|date:"d M Y" }} by {{ al.recorded_by|default:"—" }}</td>
+      <td>{% if al.removed_at %}Removed {{ al.removed_at|date:"d M Y" }} by {{ al.removed_by|default:"—" }}: {{ al.remove_reason }}
+          {% elif can_record_allergy %}<form method="post" action="{% url 'allergy_remove' al.pk %}">{% csrf_token %}
+            <input name="reason" placeholder="Reason" required maxlength="200"> <button>Remove</button></form>{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">No known allergies recorded.</td></tr>
+  {% endfor %}
+</table>
+{% if allergy_form %}
+  <form method="post" action="{% url 'allergy_add' patient.pk %}">{% csrf_token %}
+    {{ allergy_form.as_p }}
+    <button>Record allergy</button>
+  </form>
+{% endif %}
+
 <h2>OPD visits</h2>
 {% if can_book %}<p><a href="{% url 'visit_book' patient.pk %}">Book appointment / walk-in token</a></p>{% endif %}
 <table>

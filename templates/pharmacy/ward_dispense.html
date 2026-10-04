@@ -4,6 +4,7 @@
 <h1>Ward medicines</h1>
 <p><a href="{% url 'pharmacy_ward_queue' %}">All inpatients</a></p>
 <p><strong>{{ a.patient.full_name }}</strong> · MRN {{ a.patient.mrn }} · {{ a.bed.room.ward }} · {{ a.bed.room }} · {{ a.bed.label }} · Dr {{ a.doctor.user }}</p>
+{% include "patients/_allergy_banner.html" with patient=a.patient %}
 {% if a.discharged_at %}<p style="color:#b00020"><strong>Discharged {{ a.discharged_at|date:"d M Y H:i" }}. Do not issue.</strong></p>{% endif %}
 
 <table>

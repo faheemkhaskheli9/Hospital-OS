@@ -3,6 +3,7 @@
 {% block content %}
 <h1>Consultation · <a href="{% url 'patient_detail' visit.patient.pk %}">{{ visit.patient.mrn }}</a> {{ visit.patient.full_name }}</h1>
 <p>{{ visit.date|date:"D d M Y" }} · token {{ visit.token }} · {{ visit.schedule.department }} · {{ visit.schedule.doctor.user.get_full_name|default:visit.schedule.doctor.user.get_username }} · {{ visit.get_status_display }}</p>
+{% include "patients/_allergy_banner.html" with patient=visit.patient %}
 
 {% if form %}
   <h2>{% if entries %}Correct the latest entry{% else %}Record consultation{% endif %}</h2>

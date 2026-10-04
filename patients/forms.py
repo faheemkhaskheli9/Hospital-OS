@@ -1,6 +1,18 @@
 from django import forms
 
-from .models import Patient
+from .models import Allergy, Patient
+
+
+class AllergyForm(forms.ModelForm):
+    class Meta:
+        model = Allergy
+        fields = ["substance", "reaction"]
+
+    def clean_substance(self):
+        substance = self.cleaned_data["substance"].strip()
+        if len(substance) < 3:  # a 1-2 letter substance would match almost every medicine name
+            raise forms.ValidationError("Enter at least 3 letters.")
+        return substance
 
 
 class PatientForm(forms.ModelForm):

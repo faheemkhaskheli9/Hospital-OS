@@ -4,6 +4,7 @@
 <h1>Dispense Rx #{{ p.pk }}</h1>
 <p><a href="{% url 'pharmacy_dispense_queue' %}">All prescriptions</a></p>
 <p><strong>{{ p.visit.patient.full_name }}</strong> · MRN {{ p.visit.patient.mrn }} · written {{ p.written_at|date:"d M Y H:i" }} by {{ p.written_by }}</p>
+{% include "patients/_allergy_banner.html" with patient=p.visit.patient %}
 {% if p.cancelled_at %}<p style="color:#b00020"><strong>CANCELLED {{ p.cancelled_at }} — {{ p.cancel_reason }}. Do not dispense.</strong></p>{% endif %}
 
 <table>

@@ -4,7 +4,7 @@ from django.urls import reverse
 
 from hospitals.models import AuditEvent, Hospital, Membership
 
-from .models import Patient
+from .models import Allergy, Patient
 
 User = get_user_model()
 Role = Membership.Role
@@ -121,3 +121,29 @@ class FoundationTests(TestCase):
         self.assertEqual(self.client.get(reverse("patient_list")).status_code, 200)
         Membership.objects.filter(user=self.reception).update(is_active=False)
         self.assertRedirects(self.client.get(reverse("patient_list")), reverse("choose_hospital"))
+
+    def test_allergies_recorded_removed_and_matched(self):
+        p = Patient.objects.create(hospital=self.a, mrn="A-000009", full_name="Ali", sex="M")
+        add = reverse("allergy_add", args=[p.pk])
+        self.client.force_login(self.reception)
+        self.assertNotContains(self.client.get(reverse("patient_detail", args=[p.pk])), "Record allergy")
+        self.assertEqual(self.client.post(add, {"substance": "Penicillin"}).status_code, 403)
+        self.client.force_login(self.doctor)
+        self.assertContains(self.client.post(add, {"substance": " Pe "}), "at least 3 letters", status_code=400)
+        self.assertRedirects(self.client.post(add, {"substance": " Penicillin ", "reaction": "rash"}), reverse("patient_detail", args=[p.pk]))
+        self.assertEqual(self.client.post(reverse("allergy_add", args=[self.b_patient.pk]), {"substance": "Sulfa"}).status_code, 404)
+        allergy = Allergy.objects.get()
+        self.assertEqual((allergy.hospital, allergy.substance, allergy.recorded_by), (self.a, "Penicillin", self.doctor))
+        self.assertEqual([str(a) for a in p.allergy_matches("Amoxicillin", "Co-PENICILLIN V")], ["Penicillin (rash)"])
+        self.assertEqual(p.allergy_matches("Paracetamol", None), [])
+        with self.assertRaises(ValueError):
+            allergy.save()
+        with self.assertRaises(ValueError):
+            allergy.delete()
+        remove = reverse("allergy_remove", args=[allergy.pk])
+        self.assertEqual(self.client.post(remove, {"reason": " "}).status_code, 400)
+        self.client.post(remove, {"reason": "Entered in error"})
+        self.assertEqual(self.client.post(remove, {"reason": "again"}).status_code, 400)
+        self.assertEqual(p.allergy_matches("Penicillin"), [])
+        self.assertContains(self.client.get(reverse("patient_detail", args=[p.pk])), "Entered in error")
+        self.assertEqual(AuditEvent.objects.filter(action__startswith="patient.allergy.").count(), 2)

@@ -2,6 +2,7 @@
 {% block title %}Admission · {{ a.patient.mrn }}{% endblock %}
 {% block content %}
 <h1>Admission · <a href="{% url 'patient_detail' a.patient.pk %}">{{ a.patient.mrn }}</a> {{ a.patient.full_name }}</h1>
+{% include "patients/_allergy_banner.html" with patient=a.patient %}
 <table>
   <tr><th>Bed</th><td>{{ a.bed }}</td></tr>
   <tr><th>Attending doctor</th><td>{{ a.doctor.user.get_full_name|default:a.doctor.user.get_username }}</td></tr>
@@ -93,6 +94,12 @@
 {% if med_order_form %}
   <h3>Order medication</h3>
   <form method="post" action="{% url 'medication_order' a.pk %}">{% csrf_token %}
+    {% if allergy_matches %}
+      <div role="alert" style="color:#b00020">
+        <p><strong>Allergy warning.</strong> This medicine matches the patient's recorded allergies: {{ allergy_matches|join:", " }}.</p>
+        <p><label><input type="checkbox" name="confirm_allergy" value="1"> I have checked the allergy and still want to order it</label></p>
+      </div>
+    {% endif %}
     {{ med_order_form.as_p }}
     <button>Order medication</button>
   </form>

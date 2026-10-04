@@ -3,7 +3,14 @@
 {% block content %}
 <h1>Prescription · <a href="{% url 'patient_detail' visit.patient.pk %}">{{ visit.patient.mrn }}</a> {{ visit.patient.full_name }}</h1>
 <p>{{ visit.date|date:"D d M Y" }} · token {{ visit.token }}. Fill one row per medicine; blank rows are skipped. A saved prescription cannot be edited, only cancelled.</p>
+{% include "patients/_allergy_banner.html" with patient=visit.patient %}
 <form method="post">{% csrf_token %}
+  {% if allergy_matches %}
+    <div role="alert" style="color:#b00020">
+      <p><strong>Allergy warning.</strong> This prescription contains a medicine matching the patient's recorded allergies: {{ allergy_matches|join:", " }}.</p>
+      <p><label><input type="checkbox" name="confirm_allergy" value="1"> I have checked the allergy and still want to prescribe</label></p>
+    </div>
+  {% endif %}
   {{ formset.management_form }}
   {{ formset.non_form_errors }}
   <table>
