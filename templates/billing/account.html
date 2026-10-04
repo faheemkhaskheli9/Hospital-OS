@@ -6,13 +6,17 @@
 
 <h2>Charges</h2>
 <table>
-  <tr><th>Posted</th><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th><th>Invoice</th></tr>
+  <tr><th>Posted</th><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th><th>Invoice</th>{% if can_adjust %}<th></th>{% endif %}</tr>
   {% for c in charges %}
     <tr{% if c.cancelled_at %} style="color:#888"{% endif %}>
       <td>{{ c.created_at|date:"d M Y H:i" }}</td>
-      <td>{{ c.get_source_display }} · {{ c.description }}{% if c.cancelled_at %}<br><strong>Cancelled</strong>: {{ c.cancel_reason }}{% endif %}</td>
+      <td>{{ c.get_source_display }} · {{ c.description }}{% if c.cancelled_at %}<br><strong>Cancelled</strong>{% if c.cancelled_by %} by {{ c.cancelled_by }}{% endif %}: {{ c.cancel_reason }}{% endif %}</td>
       <td>{{ c.quantity }}</td><td>{{ c.unit_price }}</td><td>{% if c.cancelled_at %}<s>{{ c.amount }}</s>{% else %}{{ c.amount }}{% endif %}</td>
       <td>{% if c.invoice %}<a href="{% url 'billing_invoice' c.invoice.pk %}">#{{ c.invoice.number }}</a>{% else %}—{% endif %}</td>
+      {% if can_adjust %}<td>{% if not c.cancelled_at %}
+        <form method="post" action="{% url 'billing_charge_cancel' c.pk %}">{% csrf_token %}
+          <input name="reason" required maxlength="200" placeholder="Reason" aria-label="Reason to cancel"> <button>Cancel</button>
+        </form>{% endif %}</td>{% endif %}
     </tr>
   {% endfor %}
   {% for ward, nights, rate, amount in pending %}
@@ -50,6 +54,20 @@
   {% if uninvoiced and not open_stay %}
     <form method="post" action="{% url 'billing_invoice_issue' kind owner.pk %}">{% csrf_token %}<button>Issue invoice for uninvoiced charges</button></form>
   {% endif %}
+  {% if not closed_visit %}
+    <h2>Add a service charge</h2>
+    <form method="post" action="{% url 'billing_service_add' kind owner.pk %}">{% csrf_token %}
+      {{ service_form.as_p }}
+      <button>Add charge</button>
+    </form>
+  {% endif %}
+{% endif %}
+{% if can_adjust %}
+  <h2>Give a discount</h2>
+  <form method="post" action="{% url 'billing_discount_add' kind owner.pk %}">{% csrf_token %}
+    {{ discount_form.as_p }}
+    <button>Add discount</button>
+  </form>
 {% endif %}
 <p><a href="{% url 'patient_charges' patient.pk %}">All charges of this patient</a></p>
 {% endblock %}

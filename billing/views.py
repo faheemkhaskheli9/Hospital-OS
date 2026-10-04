@@ -17,7 +17,7 @@ from opd.models import Department, Visit
 from patients.models import Patient
 from pharmacy.models import Medicine
 
-from .models import Charge, Invoice, Payment, is_open_stay, statement
+from .models import Charge, Invoice, Payment, cancel_charges, is_open_stay, statement
 
 # tariff kind -> (catalogue model, price field, heading)
 TARIFFS = {
@@ -89,12 +89,27 @@ def _locked_owner(request, kind, pk):
     return get_object_or_404(OWNERS[kind].objects.select_for_update(of=("self",)), pk=pk, hospital=request.hospital)
 
 
-def _render_account(request, kind, owner, form=None, status=200):
+class ServiceChargeForm(forms.Form):
+    description = forms.CharField(max_length=200, help_text="e.g. Registration fee, Dressing, ECG")
+    quantity = forms.IntegerField(min_value=1, max_value=1000, initial=1)
+    unit_price = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+
+
+class DiscountForm(forms.Form):
+    prefix = "discount"  # the payment form on the same page has an `amount` too
+    amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    reason = forms.CharField(max_length=200)
+
+
+def _render_account(request, kind, owner, status=200, **forms_):
     st = statement(owner)
     return render(request, "billing/account.html", {
         **st, "kind": kind, "owner": owner, "patient": owner.patient, "open_stay": is_open_stay(owner),
-        "invoices": owner.invoices.all(), "form": form or PaymentForm(owner=owner),
+        "invoices": owner.invoices.all(), "form": forms_.get("form") or PaymentForm(owner=owner),
+        "service_form": forms_.get("service_form") or ServiceChargeForm(), "discount_form": forms_.get("discount_form") or DiscountForm(),
         "can_collect": has_perm(request.membership, "billing.collect"),
+        "can_adjust": has_perm(request.membership, "billing.adjust"),
+        "closed_visit": kind == "visit" and owner.status == Visit.Status.CANCELLED,
         "uninvoiced": any(c.invoice_id is None and c.cancelled_at is None for c in st["charges"]),
     }, status=status)
 
@@ -117,13 +132,73 @@ def payment_add(request, kind, pk):
         owner = _locked_owner(request, kind, pk)
         form = PaymentForm(request.POST, owner=owner)
         if not form.is_valid():
-            return _render_account(request, kind, owner, form, status=400)
+            return _render_account(request, kind, owner, status=400, form=form)
         payment = form.save(commit=False)
         payment.hospital, payment.patient_id, payment.received_by = request.hospital, owner.patient_id, request.user
         setattr(payment, kind, owner)
         payment.save()
         AuditEvent.record(request, f"billing.{payment.kind}.add", payment)
     return redirect("billing_account", kind, pk)
+
+
+def _charge(request, kind, owner, source, description, quantity, unit_price):
+    return Charge.objects.create(hospital=request.hospital, patient_id=owner.patient_id, source=source, description=description,
+                                 quantity=quantity, unit_price=unit_price, created_by=request.user, **{kind: owner})
+
+
+@require_perm("billing.collect")
+@require_POST
+def service_add(request, kind, pk):
+    """A service no module charges for (registration fee, dressing, procedure), priced by hand."""
+    with transaction.atomic():
+        owner = _locked_owner(request, kind, pk)
+        if kind == "visit" and owner.status == Visit.Status.CANCELLED:
+            return HttpResponseBadRequest("This visit was cancelled.")
+        form = ServiceChargeForm(request.POST)
+        if not form.is_valid():
+            return _render_account(request, kind, owner, status=400, service_form=form)
+        d = form.cleaned_data
+        charge = _charge(request, kind, owner, Charge.Source.SERVICE, d["description"], d["quantity"], d["unit_price"])
+        AuditEvent.record(request, "billing.charge.add", charge)
+    return redirect("billing_account", kind, pk)
+
+
+@require_perm("billing.adjust")
+@require_POST
+def discount_add(request, kind, pk):
+    """A discount on the account, never more than what is charged, so the bill cannot go below zero."""
+    with transaction.atomic():  # the account lock keeps two discounts from both passing the check
+        owner = _locked_owner(request, kind, pk)
+        form = DiscountForm(request.POST)
+        if form.is_valid() and form.cleaned_data["amount"] > (charged := statement(owner)["charged"]):
+            form.add_error("amount", f"The discount cannot exceed the {max(charged, 0)} charged.")
+        if not form.is_valid():
+            return _render_account(request, kind, owner, status=400, discount_form=form)
+        charge = _charge(request, kind, owner, Charge.Source.DISCOUNT, form.cleaned_data["reason"], 1, form.cleaned_data["amount"])
+        AuditEvent.record(request, "billing.discount.add", charge)
+    return redirect("billing_account", kind, pk)
+
+
+@require_perm("billing.adjust")
+@require_POST
+def charge_cancel(request, pk):
+    """Write off one charge (or withdraw a discount) with a reason. It stays on record, struck through;
+    if it was invoiced already, the account shows the credit."""
+    reason = request.POST.get("reason", "").strip()
+    if not reason:
+        return HttpResponseBadRequest("A reason is required.")
+    charge = get_object_or_404(Charge, pk=pk, hospital=request.hospital)
+    kind = "visit" if charge.visit_id else "admission"
+    with transaction.atomic():
+        owner = _locked_owner(request, kind, charge.visit_id or charge.admission_id)
+        charge.refresh_from_db()
+        if charge.cancelled_at:
+            return HttpResponseBadRequest("This charge is already cancelled.")
+        if statement(owner)["charged"] - charge.amount < 0:
+            return HttpResponseBadRequest("The discounts would exceed the charges; withdraw a discount first.")
+        cancel_charges(Charge.objects.filter(pk=charge.pk), request.user, reason)
+        AuditEvent.record(request, "billing.charge.cancel", charge)
+    return redirect("billing_account", kind, owner.pk)
 
 
 @require_perm("billing.collect")

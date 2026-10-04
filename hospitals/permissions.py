@@ -10,7 +10,7 @@ Role = Membership.Role
 ROLE_PERMISSIONS = {
     Role.ADMIN: {"patient.view", "patient.register", "staff.manage", "opd.setup", "opd.book", "opd.queue",
                  "ipd.setup", "ipd.board", "ipd.bed_status", "ipd.admit", "lab.setup", "pharmacy.catalogue",
-                 "billing.tariffs", "billing.view", "billing.report"},
+                 "billing.tariffs", "billing.view", "billing.report", "billing.adjust"},
     Role.RECEPTIONIST: {"patient.view", "patient.register", "opd.book", "opd.queue", "ipd.board", "ipd.admit", "billing.view",
                         "billing.collect"},
     Role.DOCTOR: {"patient.view", "opd.queue", "opd.consult", "opd.prescribe", "consultation.view", "ipd.board",
@@ -19,7 +19,7 @@ ROLE_PERMISSIONS = {
                  "ipd.chart", "ipd.mar", "lab.collect", "lab.report"},
     Role.LAB_TECH: {"patient.view", "lab.collect", "lab.work", "lab.cancel", "lab.report"},
     Role.PHARMACIST: {"patient.view", "pharmacy.catalogue", "pharmacy.stock", "pharmacy.dispense"},
-    Role.BILLING: {"patient.view", "billing.view", "billing.collect", "billing.report"},
+    Role.BILLING: {"patient.view", "billing.view", "billing.collect", "billing.report", "billing.adjust"},
 }
 
 

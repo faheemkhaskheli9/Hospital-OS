@@ -12,13 +12,16 @@ class Charge(models.Model):
     """One billable line, posted by the module that did the work at that moment's tariff, so a later
     price change never alters it. Belongs to exactly one OPD visit or admission (what an invoice will
     group). Never edited or deleted: it is cancelled with a reason — on its own when the work it
-    charges for is cancelled (visit, lab test)."""
+    charges for is cancelled (visit, lab test), or by billing staff. Billing staff also post services
+    no module charges for, and discounts: a discount stores a positive price and counts negative."""
 
     class Source(models.TextChoices):
         CONSULTATION = "consultation", "OPD consultation"
         BED = "bed", "Bed nights"
         LAB = "lab", "Lab test"
         PHARMACY = "pharmacy", "Pharmacy"
+        SERVICE = "service", "Service"
+        DISCOUNT = "discount", "Discount"
 
     CANCEL_FIELDS = {"cancelled_by", "cancelled_at", "cancel_reason"}
 
@@ -61,7 +64,8 @@ class Charge(models.Model):
 
     @property
     def amount(self):
-        return self.quantity * self.unit_price
+        amount = self.quantity * self.unit_price
+        return -amount if self.source == self.Source.DISCOUNT else amount
 
 
 # Posting. Each runs inside the caller's transaction, so the work and its charge commit together.

@@ -210,6 +210,59 @@ class BillingTests(TestCase):
         self.assertEqual(self.pay("admission", stay.pk, kind="refund", amount="2000").status_code, 302)
         self.assertEqual(self.client.get(url).context["balance"], 0)
 
+    def test_service_charges_discounts_and_write_offs(self):
+        visit = self.book()  # 1500 consultation
+        fee = visit.charges.get()
+        url = reverse("billing_account", args=["visit", visit.pk])
+        service = reverse("billing_service_add", args=["visit", visit.pk])
+        discount = reverse("billing_discount_add", args=["visit", visit.pk])
+        cancel = lambda c, reason="Waived": self.client.post(reverse("billing_charge_cancel", args=[c.pk]), {"reason": reason})
+
+        self.client.force_login(self.rec.user)  # reception adds services but cannot discount or write off
+        self.assertEqual(self.client.post(service, {"description": "Dressing", "quantity": 2, "unit_price": "250"}).status_code, 302)
+        self.assertEqual(self.client.post(service, {"description": "Free", "quantity": 1, "unit_price": "0"}).status_code, 400)
+        self.assertEqual(self.client.post(service, {"description": "", "quantity": 1, "unit_price": "5"}).status_code, 400)
+        dressing = visit.charges.get(source="service")
+        self.assertEqual((dressing.amount, dressing.created_by), (Decimal("500"), self.rec.user))
+        self.assertNotContains(self.client.get(url), "Give a discount")
+        self.assertEqual(self.client.post(discount, {"discount-amount": "100", "discount-reason": "Staff"}).status_code, 403)
+        self.assertEqual(cancel(fee).status_code, 403)
+
+        self.client.force_login(self.member("cash", self.a, Role.BILLING).user)
+        self.assertEqual(self.client.post(discount, {"discount-amount": "2000.01", "discount-reason": "Too much"}).status_code, 400)
+        self.assertEqual(self.client.post(discount, {"discount-amount": "300", "discount-reason": ""}).status_code, 400)
+        self.assertEqual(self.client.post(discount, {"discount-amount": "300", "discount-reason": "Welfare"}).status_code, 302)
+        off = visit.charges.get(source="discount")
+        self.assertEqual((off.amount, off.description), (Decimal("-300"), "Welfare"))
+        self.assertEqual(self.client.get(url).context["charged"], Decimal("1700"))
+
+        self.assertEqual(cancel(fee, "  ").status_code, 400)  # a reason is required
+        self.assertEqual(cancel(fee).status_code, 302)
+        self.assertEqual(cancel(fee).status_code, 400)  # already cancelled
+        fee.refresh_from_db()
+        self.assertEqual(fee.cancel_reason, "Waived")
+        self.assertEqual(cancel(dressing).status_code, 400)  # would leave the 300 discount on a 0 bill
+        self.assertEqual(cancel(off, "Withdrawn").status_code, 302)
+        self.assertEqual(cancel(dressing).status_code, 302)
+        self.assertEqual(self.client.get(url).context["charged"], 0)
+
+        self.client.post(service, {"description": "ECG", "quantity": 1, "unit_price": "800"})  # discounts go on the next invoice
+        self.client.post(discount, {"discount-amount": "800", "discount-reason": "Poor patient"})
+        self.client.post(reverse("billing_invoice_issue", args=["visit", visit.pk]))
+        self.assertEqual(Invoice.objects.get(visit=visit).total, 0)
+        self.assertEqual(AuditEvent.objects.filter(action__in=["billing.charge.add", "billing.discount.add", "billing.charge.cancel"]).count(), 7)
+
+        b_charge = Charge.objects.create(hospital=self.b, patient=Patient.objects.create(hospital=self.b, mrn="B-1", full_name="X", sex="M"),
+                                         admission=Admission.objects.create(hospital=self.b, patient=Patient.objects.get(mrn="B-1"),
+                                                                            bed=Bed.objects.create(hospital=self.b, room=Room.objects.create(
+                                                                                hospital=self.b, ward=Ward.objects.create(hospital=self.b, name="W"), name="R"), label="1"),
+                                                                            doctor=self.member("bdoc", self.b, Role.DOCTOR), reason="x"),
+                                         source="service", description="x", quantity=1, unit_price=1)
+        self.assertEqual(cancel(b_charge).status_code, 404)
+        self.client.force_login(self.rec.user)  # a cancelled visit takes no new services
+        self.client.post(reverse("visit_status", args=[visit.pk]), {"status": "cancelled"})
+        self.assertEqual(self.client.post(service, {"description": "Late", "quantity": 1, "unit_price": "5"}).status_code, 400)
+
     def test_cash_report_roles_tenant_scope_and_freeze(self):
         visit = self.book()
         cash = self.member("cash", self.a, Role.BILLING).user
@@ -278,7 +331,8 @@ class BillingTests(TestCase):
         self.assertEqual((page.context["patient_days"], page.context["beds"], page.context["occupancy"], page.context["alos"]), (5, 2, 62, 2.0))
         self.assertEqual([r["visits"] for r in rows], [0, 0, 0, 1])
         self.assertEqual(page.context["by_department"], [("Medicine", 1)])
-        self.assertEqual(rows[-1]["revenue"], {"consultation": Decimal("1500"), "bed": Decimal("6000"), "lab": 0, "pharmacy": 0})
+        self.assertEqual(rows[-1]["revenue"], {"consultation": Decimal("1500"), "bed": Decimal("6000"), "lab": 0, "pharmacy": 0,
+                                                "service": 0, "discount": 0})
         self.assertEqual((page.context["totals"]["revenue_total"], page.context["totals"]["collected"]), (Decimal("7500"), Decimal("1000")))
         self.assertEqual(len(self.client.get(url).context["rows"]), 7)  # default: the last 7 days
         self.assertTrue(AuditEvent.objects.filter(action="billing.reports.view").exists())
