@@ -28,14 +28,15 @@
 
 <h2>Payments</h2>
 <table>
-  <tr><th>Received</th><th>Kind</th><th>Method</th><th>Amount</th><th>Note</th><th>By</th></tr>
+  <tr><th>Received</th><th>Kind</th><th>Method</th><th>Amount</th><th>Note</th><th>By</th><th>Receipt</th></tr>
   {% for p in payments %}
     <tr><td>{{ p.received_at|date:"d M Y H:i" }}</td><td>{{ p.get_kind_display }}</td><td>{{ p.get_method_display }}</td>
-      <td>{% if p.kind == "refund" %}−{% endif %}{{ p.amount }}</td><td>{{ p.note }}</td><td>{{ p.received_by|default:"—" }}</td></tr>
+      <td>{% if p.kind == "refund" %}−{% endif %}{{ p.amount }}</td><td>{{ p.note }}</td><td>{{ p.received_by|default:"—" }}</td>
+      <td><a href="{% url 'billing_receipt' p.pk %}">#{{ p.pk }}</a></td></tr>
   {% empty %}
-    <tr><td colspan="6">No payments.</td></tr>
+    <tr><td colspan="7">No payments.</td></tr>
   {% endfor %}
-  <tr><th colspan="3">Paid (net of refunds)</th><th>{{ request.hospital.currency }} {{ paid }}</th><th colspan="2"></th></tr>
+  <tr><th colspan="3">Paid (net of refunds)</th><th>{{ request.hospital.currency }} {{ paid }}</th><th colspan="3"></th></tr>
 </table>
 
 <p><strong>{% if balance < 0 %}Owed to patient: {{ request.hospital.currency }} {{ credit }}{% else %}Balance due: {{ request.hospital.currency }} {{ balance }}{% endif %}</strong>

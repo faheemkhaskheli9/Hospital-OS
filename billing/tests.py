@@ -185,6 +185,22 @@ class BillingTests(TestCase):
         self.assertEqual(self.client.get(reverse("billing_account", args=["visit", visit.pk])).context["credit"], Decimal("1500"))
         self.assertContains(self.client.get(reverse("billing_invoice", args=[invoice.pk])), "Cancelled after invoicing")
 
+    def test_payment_receipt_printable_audited_and_tenant_scoped(self):
+        visit = self.book()
+        self.client.force_login(self.member("cash", self.a, Role.BILLING).user)
+        self.pay("visit", visit.pk, kind="payment", method="card", amount="600", note="Part payment")
+        payment = Payment.objects.get()
+        url = reverse("billing_receipt", args=[payment.pk])
+        self.assertContains(self.client.get(reverse("billing_account", args=["visit", visit.pk])), url)
+        page = self.client.get(url)
+        for text in (f"Payment receipt #{payment.pk}", "Pat One", "A-1", "Card", "Part payment", "600.00", "Balance due: PKR 900"):
+            self.assertContains(page, text)
+        self.assertTrue(AuditEvent.objects.filter(action="billing.receipt.view", object_id=str(payment.pk)).exists())
+        self.client.force_login(self.doc.user)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.member("b-cash", self.b, Role.BILLING).user)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
     def test_running_bill_deposit_then_settlement(self):
         stay = Admission.objects.create(hospital=self.a, patient=self.patient, bed=self.icu_bed, doctor=self.doc, reason="Sepsis")
         Admission.objects.filter(pk=stay.pk).update(admitted_at=timezone.make_aware(datetime.combine(self.today - timedelta(days=2), time(10))))

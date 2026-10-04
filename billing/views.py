@@ -289,6 +289,20 @@ def invoice_detail(request, pk):
     })
 
 
+@require_perm("billing.view")
+def payment_receipt(request, pk):
+    """Printable receipt for one payment, deposit or refund, with the account's balance as of now."""
+    payment = get_object_or_404(Payment.objects.select_related("patient", "visit__schedule__department", "admission", "received_by"),
+                                pk=pk, hospital=request.hospital)
+    owner = payment.visit or payment.admission
+    st = statement(owner)
+    AuditEvent.record(request, "billing.receipt.view", payment)
+    return render(request, "billing/receipt.html", {
+        "payment": payment, "patient": payment.patient, "owner": owner, "kind": "visit" if payment.visit_id else "admission",
+        "balance": st["balance"], "credit": st["credit"],
+    })
+
+
 @require_perm("billing.report")
 def cash_report(request):
     """Every payment, deposit and refund taken on one day (local time), with totals per method and per staff member."""
