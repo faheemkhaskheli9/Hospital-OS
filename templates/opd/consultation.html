@@ -46,4 +46,6 @@
 {% empty %}
   <p>No prescriptions.</p>
 {% endfor %}
+
+{% include "lab/_orders.html" with order_url=lab_order_url %}
 {% endblock %}

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Lab report · {{ o.patient.mrn }}</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border-bottom: 1px solid #ccc; padding: 6px; text-align: left; vertical-align: top; }
+    .flag { color: #b00; font-weight: bold; }
+    .muted { color: #666; }
+    @media print { .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <h1>{{ request.hospital.name }} · Laboratory report</h1>
+  <p><strong>{{ o.patient.full_name }}</strong> · MRN {{ o.patient.mrn }} · {{ o.patient.get_sex_display }}{% if o.patient.date_of_birth %} · DOB {{ o.patient.date_of_birth }}{% endif %}</p>
+  <p>Order #{{ o.pk }} · {{ o.ordered_at|date:"d M Y H:i" }} by {{ o.ordered_by|default:"—" }} ·
+    {% if o.admission %}Inpatient, {{ o.admission.bed }}{% else %}OPD, {{ o.visit.schedule.department }}{% endif %}
+    {% if o.clinical_note %}· {{ o.clinical_note }}{% endif %}</p>
+  <table>
+    <tr><th>Test</th><th>Result</th><th>Flag</th><th>Reference</th><th>Status</th></tr>
+    {% for i in items %}
+      <tr{% if i.status == "cancelled" %} class="muted"{% endif %}>
+        <td>{{ i.test.name }} ({{ i.test.code }})</td>
+        <td>{% if i.status == "reported" %}{{ i.result }}{% endif %}</td>
+        <td class="flag">{{ i.flag }}</td>
+        <td>{% if i.status == "reported" %}{{ i.reference }}{% endif %}</td>
+        <td>
+          {% if i.status == "reported" %}Reported {{ i.reported_at|date:"d M Y H:i" }} by {{ i.reported_by|default:"—" }}
+          {% elif i.status == "cancelled" %}Cancelled: {{ i.cancel_reason }}
+          {% else %}{{ i.get_status_display }}{% if can_cancel %}
+            <form class="no-print" method="post" action="{% url 'lab_item_cancel' i.pk %}">{% csrf_token %}
+              <input name="reason" maxlength="200" required placeholder="Reason"> <button>Cancel test</button>
+            </form>{% endif %}
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+  </table>
+  <p class="no-print"><button onclick="window.print()">Print</button> <a href="{% url 'patient_detail' o.patient.pk %}">Patient</a></p>
+</body>
+</html>

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
@@ -52,3 +53,104 @@ class LabTest(models.Model):
         if self.ref_high is not None:
             return f"≤ {fmt(self.ref_high)}{unit}"
         return self.ref_text
+
+
+class LabOrder(models.Model):
+    """Tests a doctor orders at one OPD visit or during one admission (exactly one of the two).
+    Never edited or deleted; each test is tracked on its own `LabOrderItem`."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="lab_orders")
+    patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="lab_orders")
+    visit = models.ForeignKey("opd.Visit", on_delete=models.PROTECT, null=True, blank=True, related_name="lab_orders")
+    admission = models.ForeignKey("ipd.Admission", on_delete=models.PROTECT, null=True, blank=True, related_name="lab_orders")
+    clinical_note = models.CharField(max_length=200, blank=True, help_text="Relevant history for the lab, e.g. fasting, on warfarin.")
+    ordered_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    ordered_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-ordered_at"]
+        constraints = [models.CheckConstraint(
+            condition=Q(visit__isnull=False, admission__isnull=True) | Q(visit__isnull=True, admission__isnull=False),
+            name="lab_order_from_visit_or_admission",
+        )]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError("Lab orders cannot be edited; cancel its tests instead.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Lab orders cannot be deleted; cancel its tests instead.")
+
+
+class LabOrderItem(models.Model):
+    """One test of an order and its sample's path: ordered → collected → received in lab → reported.
+    The result copies the unit and reference range it was read against, so a later catalogue edit
+    never changes an issued report. Once reported or cancelled, it never changes again."""
+
+    class Status(models.TextChoices):
+        ORDERED = "ordered", "Ordered"
+        COLLECTED = "collected", "Sample collected"
+        RECEIVED = "received", "Received in lab"
+        REPORTED = "reported", "Reported"
+        CANCELLED = "cancelled", "Cancelled"
+
+    OPEN = (Status.ORDERED, Status.COLLECTED, Status.RECEIVED)
+    WORKFLOW_FIELDS = {
+        "status", "collected_by", "collected_at", "received_by", "received_at",
+        "result_value", "result_text", "unit", "ref_low", "ref_high", "ref_text", "reported_by", "reported_at",
+        "cancelled_by", "cancelled_at", "cancel_reason",
+    }
+
+    order = models.ForeignKey(LabOrder, on_delete=models.PROTECT, related_name="items")
+    test = models.ForeignKey(LabTest, on_delete=models.PROTECT, related_name="order_items")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.ORDERED)
+    collected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    collected_at = models.DateTimeField(null=True, blank=True)
+    received_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    received_at = models.DateTimeField(null=True, blank=True)
+    result_value = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    result_text = models.CharField(max_length=200, blank=True)
+    unit = models.CharField(max_length=20, blank=True)
+    ref_low = models.DecimalField(max_digits=10, decimal_places=3, null=True, blank=True)
+    ref_high = models.DecimalField(max_digits=10, decimal_places=3, null=True, blank=True)
+    ref_text = models.CharField(max_length=100, blank=True)
+    reported_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    reported_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["pk"]
+
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        if self.pk is not None and not (fields and set(fields) <= self.WORKFLOW_FIELDS):
+            raise ValueError("A lab order item only changes through its workflow steps.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Lab order items cannot be deleted; cancel it instead.")
+
+    @property
+    def result(self):
+        """"5.2 mmol/L", "Positive", or both: "12 /hpf Few pus cells"."""
+        value = f"{self.result_value.normalize():f} {self.unit}".strip() if self.result_value is not None else ""
+        return f"{value} {self.result_text}".strip()
+
+    @property
+    def reference(self):
+        """The copied range, formatted like `LabTest.reference`."""
+        return LabTest(unit=self.unit, ref_low=self.ref_low, ref_high=self.ref_high, ref_text=self.ref_text).reference
+
+    @property
+    def flag(self):
+        """"L" / "H" when a numeric result is outside the copied range, else ""."""
+        if self.result_value is None:
+            return ""
+        if self.ref_low is not None and self.result_value < self.ref_low:
+            return "L"
+        if self.ref_high is not None and self.result_value > self.ref_high:
+            return "H"
+        return ""

@@ -1,6 +1,28 @@
 from django import forms
 
-from .models import LabTest
+from .models import LabOrderItem, LabTest
+
+
+class LabOrderForm(forms.Form):
+    tests = forms.ModelMultipleChoiceField(queryset=LabTest.objects.none(), widget=forms.CheckboxSelectMultiple)
+    clinical_note = forms.CharField(max_length=200, required=False, help_text="Relevant history for the lab, e.g. fasting, on warfarin.")
+
+    def __init__(self, *args, hospital, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["tests"].queryset = LabTest.objects.filter(hospital=hospital, is_active=True)
+
+
+class ResultForm(forms.ModelForm):
+    class Meta:
+        model = LabOrderItem
+        fields = ["result_value", "result_text"]
+        labels = {"result_value": "Result (number)", "result_text": "Result (text) / comment"}
+
+    def clean(self):
+        data = super().clean()
+        if data.get("result_value") is None and not data.get("result_text", "").strip():
+            raise forms.ValidationError("Enter a numeric result, a text result, or both.")
+        return data
 
 
 class LabTestForm(forms.ModelForm):

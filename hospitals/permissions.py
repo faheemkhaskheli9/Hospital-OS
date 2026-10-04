@@ -12,10 +12,10 @@ ROLE_PERMISSIONS = {
                  "ipd.setup", "ipd.board", "ipd.bed_status", "ipd.admit", "lab.setup"},
     Role.RECEPTIONIST: {"patient.view", "patient.register", "opd.book", "opd.queue", "ipd.board", "ipd.admit"},
     Role.DOCTOR: {"patient.view", "opd.queue", "opd.consult", "opd.prescribe", "consultation.view", "ipd.board",
-                  "ipd.admit", "ipd.transfer", "ipd.discharge", "ipd.chart"},
+                  "ipd.admit", "ipd.transfer", "ipd.discharge", "ipd.chart", "lab.order", "lab.cancel", "lab.report"},
     Role.NURSE: {"patient.view", "opd.queue", "consultation.view", "ipd.board", "ipd.bed_status", "ipd.transfer",
-                 "ipd.chart"},
-    Role.LAB_TECH: {"patient.view"},
+                 "ipd.chart", "lab.collect", "lab.report"},
+    Role.LAB_TECH: {"patient.view", "lab.collect", "lab.work", "lab.cancel", "lab.report"},
     Role.PHARMACIST: {"patient.view"},
     Role.BILLING: {"patient.view"},
 }

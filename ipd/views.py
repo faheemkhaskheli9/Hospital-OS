@@ -1,6 +1,7 @@
 from django.db import IntegrityError, transaction
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -142,6 +143,8 @@ def _render_admission(request, admission, status=200, **forms):
         "transfer_form": TransferForm(hospital=request.hospital) if can("ipd.transfer") else None,
         "chart_form": NursingEntryForm() if can("ipd.chart") else None,
         "discharge_form": DischargeForm() if can("ipd.discharge") else None,
+        "lab_orders": admission.lab_orders.prefetch_related("items__test"),
+        "lab_order_url": reverse("lab_order_admission", args=[admission.pk]) if can("lab.order") else "",
         **forms,
     }, status=status)
 

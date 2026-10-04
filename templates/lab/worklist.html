@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Lab worklist{% endblock %}
+{% block content %}
+<h1>Lab worklist</h1>
+<p>Open tests oldest first, then those reported today.</p>
+<table>
+  <tr><th>Ordered</th><th>Patient</th><th>From</th><th>Test</th><th>Sample</th><th>Status</th><th></th></tr>
+  {% for i in items %}
+    <tr>
+      <td>{{ i.order.ordered_at|date:"d M H:i" }}</td>
+      <td>{{ i.order.patient.mrn }} {{ i.order.patient.full_name }}</td>
+      <td>{% if i.order.admission %}{{ i.order.admission.bed }}{% else %}OPD{% endif %}</td>
+      <td>{{ i.test.code }} · {{ i.test.name }}</td>
+      <td>{{ i.test.get_sample_display }}</td>
+      <td>{{ i.get_status_display }}</td>
+      <td>
+        {% if i.status == "ordered" %}<form method="post" action="{% url 'lab_item_collect' i.pk %}" style="display:inline">{% csrf_token %}<button>Sample collected</button></form>{% endif %}
+        {% if can_work and i.status == "collected" %}<form method="post" action="{% url 'lab_item_receive' i.pk %}" style="display:inline">{% csrf_token %}<button>Received in lab</button></form>{% endif %}
+        {% if can_work and i.status == "received" %}<a href="{% url 'lab_item_result' i.pk %}">Enter result</a>{% endif %}
+        {% if can_report %}<a href="{% url 'lab_report' i.order_id %}">Report</a>{% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="7">Nothing pending.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

@@ -1,13 +1,18 @@
+from datetime import time
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from hospitals.models import AuditEvent, Hospital, Membership
+from ipd.models import Admission, Bed, Room, Ward
+from opd.models import Department, DoctorSchedule, Visit
+from patients.models import Patient
 
-from .models import LabTest
+from .models import LabOrder, LabOrderItem, LabTest
 
 User = get_user_model()
 Role = Membership.Role
@@ -77,3 +82,115 @@ class LabCatalogueTests(TestCase):
     def test_db_rejects_inverted_range(self):
         with self.assertRaises(IntegrityError):
             LabTest.objects.create(hospital=self.a, code="BAD", name="x", sample="blood", ref_low=5, ref_high=1)
+
+
+class LabOrderTests(TestCase):
+    def setUp(self):
+        self.a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        self.b = Hospital.objects.create(name="Beta", mrn_prefix="B")
+        self.doc, self.doc2 = self.member("doc", self.a, Role.DOCTOR), self.member("doc2", self.a, Role.DOCTOR)
+        self.nurse = self.member("nurse", self.a, Role.NURSE)
+        self.tech = self.member("tech", self.a, Role.LAB_TECH)
+        self.patient = Patient.objects.create(hospital=self.a, mrn="A-1", full_name="Pat One", sex="F")
+        dept = Department.objects.create(hospital=self.a, name="Medicine")
+        today = timezone.localdate()
+        sitting = DoctorSchedule.objects.create(hospital=self.a, doctor=self.doc, department=dept, weekday=today.weekday(),
+                                                start_time=time(9), end_time=time(12))
+        self.visit = Visit.objects.create(hospital=self.a, patient=self.patient, schedule=sitting, date=today, token=1, kind="walk_in")
+        bed = Bed.objects.create(hospital=self.a, room=Room.objects.create(hospital=self.a, ward=Ward.objects.create(hospital=self.a, name="W"), name="R"), label="B1")
+        self.stay = Admission.objects.create(hospital=self.a, patient=self.patient, bed=bed, doctor=self.doc, reason="Fever")
+        self.hb = LabTest.objects.create(hospital=self.a, code="HB", name="Haemoglobin", sample="blood",
+                                         unit="g/dL", ref_low=Decimal("13.5"), ref_high=Decimal("17.5"))
+        self.ua = LabTest.objects.create(hospital=self.a, code="UA", name="Urine analysis", sample="urine", ref_text="Normal")
+        self.b_test = LabTest.objects.create(hospital=self.b, code="TSH", name="TSH", sample="serum")
+
+    def member(self, username, hospital, role):
+        user = User.objects.create_user(username, password="pw-Long-enough-1")
+        return Membership.objects.create(user=user, hospital=hospital, role=role)
+
+    def order_visit(self, *tests, note=""):
+        return self.client.post(reverse("lab_order_visit", args=[self.visit.pk]), {"tests": [t.pk for t in tests], "clinical_note": note})
+
+    def test_order_from_visit_and_admission(self):
+        self.client.force_login(self.doc.user)
+        self.assertRedirects(self.order_visit(self.hb, self.ua, note="fasting"), reverse("consultation", args=[self.visit.pk]))
+        order = LabOrder.objects.get(visit=self.visit)
+        self.assertEqual([i.test.code for i in order.items.all()], ["HB", "UA"])
+        self.assertEqual(AuditEvent.objects.filter(action="lab.order.add").count(), 1)
+        self.assertContains(self.client.get(reverse("consultation", args=[self.visit.pk])), "HB (Ordered)")
+        self.assertContains(self.order_visit(), "This field is required")
+        self.assertContains(self.order_visit(self.b_test), "not one of the available choices")  # another hospital's test
+        self.ua.is_active = False
+        self.ua.save()
+        self.assertContains(self.order_visit(self.ua), "not one of the available choices")
+        # Admission: any doctor of the hospital; a discharged stay is closed.
+        self.client.force_login(self.doc2.user)
+        self.assertEqual(self.order_visit(self.hb).status_code, 403)  # not this sitting's doctor
+        url = reverse("lab_order_admission", args=[self.stay.pk])
+        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk]}), reverse("admission_detail", args=[self.stay.pk]))
+        self.assertEqual(LabOrder.objects.get(admission=self.stay).patient, self.patient)
+        self.client.force_login(self.nurse.user)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        Admission.objects.filter(pk=self.stay.pk).update(discharged_at=timezone.now())
+        self.client.force_login(self.doc.user)
+        self.assertEqual(self.client.post(url, {"tests": [self.hb.pk]}).status_code, 400)
+        with self.assertRaises(IntegrityError):  # neither a visit nor an admission
+            LabOrder.objects.create(hospital=self.a, patient=self.patient)
+
+    def test_sample_path_result_snapshot_and_report(self):
+        order = LabOrder.objects.create(hospital=self.a, patient=self.patient, visit=self.visit, ordered_by=self.doc.user)
+        hb = LabOrderItem.objects.create(order=order, test=self.hb)
+        step = lambda name, item: self.client.post(reverse(f"lab_item_{name}", args=[item.pk]))
+        self.client.force_login(self.tech.user)
+        self.assertEqual(step("receive", hb).status_code, 400)  # not collected yet
+        self.assertEqual(self.client.get(reverse("lab_item_result", args=[hb.pk])).status_code, 400)
+        self.client.force_login(self.nurse.user)
+        self.assertContains(self.client.get(reverse("lab_worklist")), "Pat One")
+        self.assertRedirects(step("collect", hb), reverse("lab_worklist"))
+        self.assertEqual(step("collect", hb).status_code, 400)  # only once
+        self.assertEqual(step("receive", hb).status_code, 403)  # nurses collect, the lab receives
+        self.client.force_login(self.tech.user)
+        self.assertRedirects(step("receive", hb), reverse("lab_worklist"))
+        url = reverse("lab_item_result", args=[hb.pk])
+        self.assertContains(self.client.post(url, {"result_value": "", "result_text": " "}), "Enter a numeric result")
+        self.assertRedirects(self.client.post(url, {"result_value": "18.20", "result_text": ""}), reverse("lab_worklist"))
+        self.assertEqual(self.client.post(url, {"result_value": "1"}).status_code, 400)  # already reported
+        hb.refresh_from_db()
+        self.assertEqual((hb.status, hb.flag, hb.result, hb.collected_by, hb.received_by),
+                         ("reported", "H", "18.2 g/dL", self.nurse.user, self.tech.user))
+        self.hb.ref_high = Decimal("20")  # a later catalogue edit does not change the issued report
+        self.hb.save()
+        self.client.force_login(self.doc.user)
+        report = self.client.get(reverse("lab_report", args=[order.pk]))
+        self.assertContains(report, "13.5–17.5 g/dL")
+        self.assertContains(report, '<td class="flag">H</td>', html=False)
+        self.assertEqual([e.action for e in AuditEvent.objects.order_by("pk")],
+                         ["lab.sample.collected", "lab.sample.received", "lab.result.add", "lab.report.view"])
+
+    def test_cancel_roles_tenant_scope_and_freeze(self):
+        order = LabOrder.objects.create(hospital=self.a, patient=self.patient, admission=self.stay)
+        hb, ua = (LabOrderItem.objects.create(order=order, test=t) for t in (self.hb, self.ua))
+        cancel = lambda item, reason: self.client.post(reverse("lab_item_cancel", args=[item.pk]), {"reason": reason})
+        self.client.force_login(self.doc.user)
+        self.assertEqual(cancel(hb, " ").status_code, 400)
+        self.assertRedirects(cancel(hb, "Duplicate"), reverse("lab_report", args=[order.pk]))
+        self.assertEqual(cancel(hb, "again").status_code, 400)
+        self.assertContains(self.client.get(reverse("lab_report", args=[order.pk])), "Cancelled: Duplicate")
+        self.assertEqual(self.client.get(reverse("lab_worklist")).status_code, 403)  # doctors order, they do not work the bench
+        self.client.force_login(self.nurse.user)
+        self.assertEqual(cancel(ua, "x").status_code, 403)
+        worklist = self.client.get(reverse("lab_worklist"))
+        self.assertContains(worklist, "UA · Urine analysis")
+        self.assertNotContains(worklist, "HB · Haemoglobin")  # cancelled leaves the worklist
+        self.client.force_login(self.member("rec", self.a, Role.RECEPTIONIST).user)
+        self.assertEqual(self.client.get(reverse("lab_report", args=[order.pk])).status_code, 403)
+        self.client.force_login(self.member("btech", self.b, Role.LAB_TECH).user)
+        self.assertNotContains(self.client.get(reverse("lab_worklist")), "Pat One")
+        self.assertEqual(self.client.get(reverse("lab_report", args=[order.pk])).status_code, 404)
+        self.assertEqual(self.client.post(reverse("lab_item_collect", args=[ua.pk])).status_code, 404)
+        with self.assertRaises(ValueError):
+            ua.save()
+        with self.assertRaises(ValueError):
+            ua.delete()
+        with self.assertRaises(ValueError):
+            order.save()

@@ -1,11 +1,20 @@
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
+from django.db.models import Q
+from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
 from hospitals.models import AuditEvent
-from hospitals.permissions import require_perm
+from hospitals.permissions import has_perm, require_perm
+from ipd.models import Admission
+from opd.models import Visit
 
-from .forms import LabTestForm
-from .models import LabTest
+from .forms import LabOrderForm, LabTestForm, ResultForm
+from .models import LabOrder, LabOrderItem, LabTest
+
+Status = LabOrderItem.Status
 
 
 @require_perm("lab.setup")
@@ -25,7 +34,7 @@ def setup(request):
 @require_perm("lab.setup")
 @require_http_methods(["GET", "POST"])
 def test_edit(request, pk):
-    """Fix a test's name, unit or reference range. Results will copy the range they were read against,
+    """Fix a test's name, unit or reference range. Results copy the range they were read against,
     so editing here never changes a report already issued."""
     test = get_object_or_404(LabTest, pk=pk, hospital=request.hospital)
     form = LabTestForm(request.POST or None, instance=test, hospital=request.hospital)
@@ -45,3 +54,127 @@ def test_toggle(request, pk):
     test.save(update_fields=["is_active"])
     AuditEvent.record(request, "lab.test.update", test)
     return redirect("lab_setup")
+
+
+@require_perm("lab.order")
+@require_http_methods(["GET", "POST"])
+def order(request, pk, source):
+    """Order tests for an OPD visit (only its sitting's doctor) or an open admission (any doctor)."""
+    if source == "visit":
+        visit = get_object_or_404(Visit.objects.select_related("patient", "schedule"), pk=pk, hospital=request.hospital)
+        if visit.schedule.doctor_id != request.membership.pk:
+            raise PermissionDenied
+        if visit.status == Visit.Status.CANCELLED:
+            return HttpResponseBadRequest("This visit was cancelled.")
+        link, patient, back = {"visit": visit}, visit.patient, ("consultation", visit.pk)
+    else:
+        admission = get_object_or_404(Admission.objects.select_related("patient"), pk=pk, hospital=request.hospital)
+        if admission.discharged_at:
+            return HttpResponseBadRequest("This patient is discharged.")
+        link, patient, back = {"admission": admission}, admission.patient, ("admission_detail", admission.pk)
+    form = LabOrderForm(request.POST or None, hospital=request.hospital)
+    if form.is_bound and form.is_valid():
+        with transaction.atomic():
+            lab_order = LabOrder.objects.create(hospital=request.hospital, patient=patient, ordered_by=request.user,
+                                                clinical_note=form.cleaned_data["clinical_note"], **link)
+            LabOrderItem.objects.bulk_create(LabOrderItem(order=lab_order, test=t) for t in form.cleaned_data["tests"])
+            AuditEvent.record(request, "lab.order.add", lab_order)
+        return redirect(*back)
+    return render(request, "lab/order.html", {"form": form, "patient": patient, "back": back})
+
+
+@require_perm("lab.collect")
+def worklist(request):
+    """Open tests oldest first, plus what was reported today, with the next step for the user's role."""
+    items = LabOrderItem.objects.filter(order__hospital=request.hospital).filter(
+        Q(status__in=LabOrderItem.OPEN) | Q(reported_at__date=timezone.localdate()),
+    ).select_related("order__patient", "order__admission__bed__room__ward", "test")
+    return render(request, "lab/worklist.html", {
+        "items": items,
+        "can_work": has_perm(request.membership, "lab.work"),
+        "can_report": has_perm(request.membership, "lab.report"),
+    })
+
+
+def _locked_item(request, pk):
+    """The item, row-locked for the rest of the transaction, so two clicks cannot both apply a step."""
+    return get_object_or_404(LabOrderItem.objects.select_for_update(of=("self",)), pk=pk, order__hospital=request.hospital)
+
+
+def _advance(request, pk, step, before):
+    with transaction.atomic():
+        item = _locked_item(request, pk)
+        if item.status != before:
+            return HttpResponseBadRequest(f"Only a test in status '{before}' can be marked {step}.")
+        item.status = step
+        setattr(item, f"{step}_by", request.user)
+        setattr(item, f"{step}_at", timezone.now())
+        item.save(update_fields=["status", f"{step}_by", f"{step}_at"])
+        AuditEvent.record(request, f"lab.sample.{step}", item)
+    return redirect("lab_worklist")
+
+
+@require_perm("lab.collect")
+@require_POST
+def item_collect(request, pk):
+    return _advance(request, pk, Status.COLLECTED, Status.ORDERED)
+
+
+@require_perm("lab.work")
+@require_POST
+def item_receive(request, pk):
+    return _advance(request, pk, Status.RECEIVED, Status.COLLECTED)
+
+
+@require_perm("lab.work")
+@require_http_methods(["GET", "POST"])
+def item_result(request, pk):
+    """Enter a received sample's result. The test's unit and range are copied onto the result."""
+    item = get_object_or_404(LabOrderItem.objects.select_related("order__patient", "test"), pk=pk, order__hospital=request.hospital)
+    if item.status != Status.RECEIVED:
+        return HttpResponseBadRequest("Only a sample received in the lab can be reported.")
+    form = ResultForm(request.POST or None, instance=item)
+    if form.is_bound and form.is_valid():
+        with transaction.atomic():
+            if _locked_item(request, pk).status != Status.RECEIVED:
+                return HttpResponseBadRequest("This test was reported or cancelled meanwhile.")
+            item = form.save(commit=False)
+            test = item.test
+            item.unit, item.ref_low, item.ref_high, item.ref_text = test.unit, test.ref_low, test.ref_high, test.ref_text
+            item.status, item.reported_by, item.reported_at = Status.REPORTED, request.user, timezone.now()
+            item.save(update_fields=["result_value", "result_text", "unit", "ref_low", "ref_high", "ref_text",
+                                     "status", "reported_by", "reported_at"])
+            AuditEvent.record(request, "lab.result.add", item)
+        return redirect("lab_worklist")
+    return render(request, "lab/result.html", {"form": form, "item": item})
+
+
+@require_perm("lab.cancel")
+@require_POST
+def item_cancel(request, pk):
+    """Cancel a test not yet reported (doctor withdraws it, or the lab rejects the sample); a reason is required."""
+    reason = request.POST.get("reason", "").strip()[:200]
+    with transaction.atomic():
+        item = _locked_item(request, pk)
+        if item.status not in LabOrderItem.OPEN or not reason:
+            return HttpResponseBadRequest("Only a test not yet reported can be cancelled, and a reason is required.")
+        item.status, item.cancelled_by, item.cancelled_at, item.cancel_reason = Status.CANCELLED, request.user, timezone.now(), reason
+        item.save(update_fields=["status", "cancelled_by", "cancelled_at", "cancel_reason"])
+        AuditEvent.record(request, "lab.order_item.cancel", item)
+    return redirect("lab_report", item.order_id)
+
+
+@require_perm("lab.report")
+def report(request, pk):
+    """Printable lab report of one order; tests not yet reported show their status."""
+    lab_order = get_object_or_404(
+        LabOrder.objects.select_related("patient", "visit__schedule__doctor__user", "visit__schedule__department",
+                                        "admission__bed__room__ward", "admission__doctor__user", "ordered_by"),
+        pk=pk, hospital=request.hospital,
+    )
+    AuditEvent.record(request, "lab.report.view", lab_order)
+    return render(request, "lab/report.html", {
+        "o": lab_order,
+        "items": lab_order.items.select_related("test", "reported_by", "cancelled_by"),
+        "can_cancel": has_perm(request.membership, "lab.cancel"),
+    })

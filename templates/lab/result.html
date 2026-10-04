@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Result · {{ item.test.code }}{% endblock %}
+{% block content %}
+<h1>Result · {{ item.test }}</h1>
+<p>{{ item.order.patient.mrn }} {{ item.order.patient.full_name }} · reference {{ item.test.reference|default:"—" }}{% if item.order.clinical_note %} · note: {{ item.order.clinical_note }}{% endif %}</p>
+<form method="post">{% csrf_token %}
+  {{ form.as_p }}
+  <button>Report</button>
+</form>
+<p><a href="{% url 'lab_worklist' %}">Back to worklist</a></p>
+{% endblock %}

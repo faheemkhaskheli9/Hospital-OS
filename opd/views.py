@@ -4,6 +4,7 @@ from django.db.models import Max
 from django.forms.models import model_to_dict
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -111,6 +112,9 @@ def consultation(request, pk):
         "visit": visit, "entries": entries[::-1], "form": form,
         "prescriptions": visit.prescriptions.prefetch_related("items").select_related("written_by", "cancelled_by"),
         "can_prescribe": can_write and has_perm(request.membership, "opd.prescribe") and bool(entries) and visit.status != Visit.Status.CANCELLED,
+        "lab_orders": visit.lab_orders.prefetch_related("items__test"),
+        "lab_order_url": reverse("lab_order_visit", args=[visit.pk])
+        if can_write and has_perm(request.membership, "lab.order") and visit.status != Visit.Status.CANCELLED else "",
     })
 
 

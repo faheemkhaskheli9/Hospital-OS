@@ -1,0 +1,8 @@
+<h2>Lab orders</h2>
+{% if order_url %}<p><a href="{{ order_url }}">Order lab tests</a></p>{% endif %}
+<ul>
+  {% for o in lab_orders %}
+    <li><a href="{% url 'lab_report' o.pk %}">{{ o.ordered_at }}</a>:
+      {% for i in o.items.all %}{{ i.test.code }} ({{ i.get_status_display }}{% if i.flag %}, {{ i.flag }}{% endif %}){% if not forloop.last %}, {% endif %}{% endfor %}</li>
+  {% empty %}<li>None.</li>{% endfor %}
+</ul>

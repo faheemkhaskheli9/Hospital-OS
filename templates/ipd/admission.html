@@ -52,6 +52,8 @@
   </form>
 {% endif %}
 
+{% include "lab/_orders.html" with order_url=lab_order_url %}
+
 {% if discharge_form %}
   <h2>Discharge</h2>
   <form method="post" action="{% url 'admission_discharge' a.pk %}">{% csrf_token %}
