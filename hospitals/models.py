@@ -85,3 +85,13 @@ class AuditEvent(models.Model):
             object_id=str(obj.pk),
             ip=request.META.get("REMOTE_ADDR") or None,
         )
+
+    @classmethod
+    def record_many(cls, request, action, objs):
+        """One event per object, in one insert: for pages that show several patients at once."""
+        ip = request.META.get("REMOTE_ADDR") or None
+        return cls.objects.bulk_create(
+            cls(hospital=request.hospital, actor=request.user, action=action,
+                object_type=obj._meta.label_lower, object_id=str(obj.pk), ip=ip)
+            for obj in objs
+        )

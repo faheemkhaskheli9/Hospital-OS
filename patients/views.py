@@ -19,6 +19,7 @@ def patient_list(request):
             Q(full_name__icontains=q) | Q(mrn__iexact=q) | Q(phone__icontains=q) | Q(cnic=q)
         )
     page = Paginator(patients, 25).get_page(request.GET.get("page"))
+    AuditEvent.record_many(request, "patient.list", page)
     return render(request, "patients/list.html", {
         "page": page, "q": q, "can_register": has_perm(request.membership, "patient.register"),
     })
@@ -46,6 +47,7 @@ def patient_register(request):
     if request.method == "POST" and form.is_valid():
         if not request.POST.get("confirm_new"):
             duplicates = possible_duplicates(request.hospital, form.cleaned_data)
+            AuditEvent.record_many(request, "patient.duplicate_match", duplicates)
     if form.is_bound and form.is_valid() and not duplicates:
         with transaction.atomic():
             patient = form.save(commit=False)

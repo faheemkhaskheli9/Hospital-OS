@@ -63,6 +63,22 @@ class FoundationTests(TestCase):
             (event.hospital, event.actor, event.action, event.object_id), (self.a, self.doctor, "patient.view", str(p.pk))
         )
 
+    def test_list_search_and_duplicate_rows_are_audited(self):
+        for i in range(30):
+            Patient.objects.create(hospital=self.a, mrn=f"A-{i:06}", full_name=f"P{i}", sex="M", phone=f"0300{i:07}")
+        self.client.force_login(self.reception)
+        self.client.get(reverse("patient_list"))
+        self.assertEqual(AuditEvent.objects.filter(action="patient.list", actor=self.reception).count(), 25)
+        self.client.get(reverse("patient_list") + "?q=A-000007")
+        seen = AuditEvent.objects.filter(action="patient.list").values_list("object_id", flat=True)
+        self.assertEqual(len(seen), 26)
+        self.assertNotIn(str(self.b_patient.pk), seen)
+        self.client.get(reverse("patient_list") + "?q=nobody")
+        self.assertEqual(AuditEvent.objects.filter(action="patient.list").count(), 26)
+        self.client.post(reverse("patient_register"), {"full_name": "New", "sex": "M", "phone": "03000000003"})
+        event = AuditEvent.objects.get(action="patient.duplicate_match")
+        self.assertEqual(event.object_id, str(Patient.objects.get(mrn="A-000003").pk))
+
     def test_audit_events_are_append_only(self):
         event = AuditEvent.objects.create(hospital=self.a, action="x", object_type="t", object_id="1")
         with self.assertRaises(ValueError):

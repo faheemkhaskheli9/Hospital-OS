@@ -11,7 +11,7 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - `patients` app: `Patient` (name, sex, DOB, phone, CNIC with format check, address) with MRN `<prefix>-000001` allocated under a row lock; register / search (name, MRN, phone, CNIC) / detail views; registration and every detail view write an `AuditEvent`
   - `Patient` deliberately not registered in Django admin: admin access would bypass the tenant scope and the read audit
   - Tests (`patients/tests.py`, 8): anonymous redirect, sequential MRN, cross-hospital 404 and not listed, doctor cannot register, read audited, audit append-only, multi-hospital choose + foreign-hospital rejection, deactivation
-  - Not covered yet: the MRN lock under real concurrency (SQLite ignores `select_for_update`; CI runs on Postgres but has no concurrent test); list/search views are not audited (only detail and register)
+  - Not covered yet: the MRN lock under real concurrency (SQLite ignores `select_for_update`; CI runs on Postgres but has no concurrent test); list/search views were not audited — closed 2026-10-04 (see "Audit patient rows shown in lists")
 - [x] **PostgreSQL row-level security as the second isolation layer** (branch `feat/m1-foundation`, 2026-10-04)
   - Migration `hospitals/0003_row_level_security` (no-op on SQLite): `ENABLE` + `FORCE ROW LEVEL SECURITY` and a `tenant_isolation` policy on all 21 tables with a `hospital_id` — `USING (setting IS NULL OR hospital_id = setting)`, which also acts as the `WITH CHECK` for inserts/updates. `FORCE` makes it apply to the table owner too, the usual app role
   - `Membership` and `Hospital` are left out on purpose: the middleware reads a user's memberships across hospitals to pick one, and `/hospital/choose/` lists them
@@ -31,7 +31,13 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - `possible_duplicates()` in `patients/views.py`: same-hospital patients matching name (case-insensitive) + DOB, or phone, or CNIC; up to 10 shown
   - A match re-renders the form with a warning table (MRN links to the record) and a "none of these is this patient" checkbox; the record is only saved once that box is ticked
   - Tests (2): CNIC match blocks until confirmed; name + DOB match found, a matching phone in another hospital is never shown
-  - Not covered yet: exact match only (phone formats like `0300-1234567` vs `03001234567` and name spelling variants slip past); showing matches is not audited (same as list/search)
+  - Not covered yet: exact match only (phone formats like `0300-1234567` vs `03001234567` and name spelling variants slip past); showing matches is now audited (next task)
+- [x] **Audit patient rows shown in lists, search and duplicate warnings** (branch `feat/m1-foundation`, 2026-10-04)
+  - Closes a gap against the PRD non-negotiable "every access to a patient record audited, reads included": until now only the detail page and registration wrote an `AuditEvent`, while `/patients/` and its search showed name, MRN, phone and CNIC of up to 25 patients unlogged, and the duplicate warning showed up to 10 existing records unlogged
+  - `AuditEvent.record_many(request, action, objs)` in `hospitals/models.py`: one event per object in a single `bulk_create` (same fields as `record`: hospital, actor, action, object type/id, IP). Append-only is unaffected — `bulk_create` only inserts
+  - `patient_list` writes `patient.list` for each patient on the page actually shown (at most 25; an empty result writes nothing). `patient_register` writes `patient.duplicate_match` for each existing patient in the duplicate warning. The search text itself is not stored (same rule as all events: who touched which record, never the content)
+  - Tests (`patients/tests.py`, +1): 30 patients → first page logs 25 events for the right actor; an MRN search logs 1 more; another hospital's patient never logged; a no-match search logs nothing; a phone match on registration logs one `patient.duplicate_match` for the matched record. Suite: 70 tests (2 skipped on SQLite)
+  - Not covered yet: other screens that show patient name/MRN without opening the record are still unlogged — OPD queue, bed board, lab worklist, pharmacy dispense queue, billing cash report (the census/revenue report is aggregate only and shows no patient) (those are work lists for staff on duty; logging every row on every refresh would flood the log — decide per screen); no audit viewer for admins beyond Django admin; the log grows by up to 25 rows per list page view (no retention/rollup policy yet)
 
 ## Milestone 2 — OPD
 - [x] **Departments and doctor schedules** (branch `feat/m1-foundation`, 2026-10-03)
