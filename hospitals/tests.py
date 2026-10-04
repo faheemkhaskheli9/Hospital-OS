@@ -1,12 +1,21 @@
 import re
+from importlib import import_module
 from io import StringIO
+from unittest import skipUnless
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
-from django.test import TestCase
+from django.db import DatabaseError, connection, transaction
+from django.test import RequestFactory, TestCase
 from django.urls import reverse
 
+from patients.models import Patient
+
+from .middleware import CurrentHospitalMiddleware, set_db_hospital
 from .models import AuditEvent, Hospital, Membership
+
+rls_migration = import_module("hospitals.migrations.0003_row_level_security")
 
 User = get_user_model()
 Role = Membership.Role
@@ -99,3 +108,53 @@ class OnboardHospitalTests(TestCase):
                 self.onboard(*args)
         self.assertEqual(Hospital.objects.count(), 2)
         self.assertFalse(User.objects.filter(username="x").exists())
+
+
+class RowLevelSecurityTests(TestCase):
+    def test_every_tenant_table_has_a_policy(self):
+        tenant_tables = {
+            m._meta.db_table for m in apps.get_models()
+            if m is not Membership and any(f.name == "hospital" and f.is_relation for f in m._meta.fields)
+        }
+        self.assertEqual(tenant_tables, set(rls_migration.TENANT_TABLES))
+
+    @skipUnless(connection.vendor == "postgresql", "row-level security is PostgreSQL only")
+    def test_policy_hides_and_rejects_other_hospitals_rows(self):
+        a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        b = Hospital.objects.create(name="Beta", mrn_prefix="B")
+        pa = Patient.objects.create(hospital=a, mrn="A-1", full_name="Pat A", sex="F")
+        Patient.objects.create(hospital=b, mrn="B-1", full_name="Pat B", sex="M")
+        with connection.cursor() as cursor:
+            # The CI database user is a superuser, which bypasses RLS: probe as a plain role.
+            cursor.execute("CREATE ROLE rls_probe NOLOGIN")
+            cursor.execute("GRANT SELECT, UPDATE ON patients_patient TO rls_probe")
+            cursor.execute("SET LOCAL ROLE rls_probe")
+            try:
+                set_db_hospital(a.pk)
+                # No hospital filter, as in a view that forgot one.
+                self.assertEqual(list(Patient.objects.values_list("mrn", flat=True)), ["A-1"])
+                self.assertEqual(Patient.objects.filter(hospital=b).update(full_name="x"), 0)
+                with self.assertRaises(DatabaseError), transaction.atomic():
+                    Patient.objects.filter(pk=pa.pk).update(hospital=b)
+                set_db_hospital("")
+                self.assertEqual(Patient.objects.count(), 2)
+            finally:
+                set_db_hospital("")
+                cursor.execute("RESET ROLE")
+
+    @skipUnless(connection.vendor == "postgresql", "row-level security is PostgreSQL only")
+    def test_middleware_scopes_the_request_and_clears_after(self):
+        a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        user = User.objects.create_user("nurse", password="pw-Long-enough-1")
+        Membership.objects.create(user=user, hospital=a, role=Role.NURSE)
+
+        def current_setting():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT current_setting('app.hospital_id', true)")
+                return cursor.fetchone()[0]
+
+        request = RequestFactory().get("/")
+        request.user, request.session = user, {}
+        seen = CurrentHospitalMiddleware(lambda r: current_setting())(request)
+        self.assertEqual(seen, str(a.pk))
+        self.assertEqual(current_setting(), "")

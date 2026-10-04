@@ -19,8 +19,13 @@ Tenant = `hospitals.Hospital`. Every tenant-owned table has a non-null
   `Model.objects.filter(hospital=request.hospital)` (or
   `get_object_or_404(..., hospital=request.hospital)`). A row from another
   hospital is a 404, never a 403, so its existence is not leaked.
-- **Second layer (planned).** PostgreSQL row-level security keyed on a
-  per-request `app.hospital_id` setting, so a missed filter cannot leak data.
+- **Second layer.** PostgreSQL row-level security (`hospitals` migration
+  `0003`) on every table with a `hospital_id` except `Membership`, keyed on the
+  `app.hospital_id` session setting that `CurrentHospitalMiddleware` sets for
+  the request and clears after it. A missed filter returns no foreign rows and
+  cannot write one. Unset means unrestricted (migrations, commands, requests
+  with no hospital bound). The app's DB role must not be a superuser or have
+  `BYPASSRLS` (see OPERATIONS.md).
 
 ## Authorization
 Roles live on `Membership.role`. `hospitals.permissions.ROLE_PERMISSIONS`

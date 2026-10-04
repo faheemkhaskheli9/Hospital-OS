@@ -17,6 +17,22 @@ python manage.py onboard_hospital "City General Hospital" CGH cityadmin [--curre
   `/opd/setup/`, `/ipd/setup/`, `/lab/setup/`, `/pharmacy/medicines/`,
   `/billing/tariffs/`.
 
+## Database roles (row-level security)
+Tenant tables have PostgreSQL row-level security (hospitals migration `0003`):
+each request only sees and writes its own hospital's rows, even if a view
+forgets its filter. It only works if the app's role is subject to it:
+- `DB_USER` for the web app must **not** be a superuser and must not have
+  `BYPASSRLS` (both skip every policy). It may own the tables (`FORCE ROW LEVEL
+  SECURITY` covers the owner). Check:
+  `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user;`
+  must return `f | f`.
+- Migrations and management commands run with no hospital set, which the
+  policy treats as "all hospitals", so they need no special role.
+- Backups and restores need a superuser or a `BYPASSRLS` role (`$DB_ADMIN_USER`
+  below): plain `pg_dump`/`pg_restore` stop with an error on a table with
+  forced row security, and `--enable-row-security` is no fix (COPY does not
+  support it). If the managed provider offers neither, ask before onboarding.
+
 ## What to back up
 The PostgreSQL database is the only state: there are no uploaded files, and
 static files are rebuilt by `collectstatic`. Keep the environment variables
@@ -25,7 +41,7 @@ All hospitals share one database, so one dump covers every tenant.
 
 ## Back up (daily, plus before every deploy that migrates)
 ```bash
-pg_dump -Fc -h "$DB_HOST" -U "$DB_USER" -d "$DB_NAME" -f "hospitalos-$(date +%F-%H%M).dump"
+pg_dump -Fc -h "$DB_HOST" -U "$DB_ADMIN_USER" -d "$DB_NAME" -f "hospitalos-$(date +%F-%H%M).dump"
 ```
 - Custom format (`-Fc`) is compressed and restores selectively with `pg_restore`.
 - The dump holds patient data: store it encrypted, off the database host, with
@@ -38,9 +54,11 @@ pg_dump -Fc -h "$DB_HOST" -U "$DB_USER" -d "$DB_NAME" -f "hospitalos-$(date +%F-
 1. Stop the app (no writes during restore).
 2. Restore into a **new** database, never over the live one:
    ```bash
-   createdb -h "$DB_HOST" -U "$DB_USER" hospitalos_restore
-   pg_restore --no-owner -h "$DB_HOST" -U "$DB_USER" -d hospitalos_restore hospitalos-YYYY-MM-DD-HHMM.dump
+   createdb -h "$DB_HOST" -U "$DB_ADMIN_USER" -O "$DB_USER" hospitalos_restore
+   pg_restore -h "$DB_HOST" -U "$DB_ADMIN_USER" -d hospitalos_restore hospitalos-YYYY-MM-DD-HHMM.dump
    ```
+   Ownership is kept from the dump, so the app role (`$DB_USER`) must exist on
+   the target server and still owns its tables after the restore.
 3. Point the app at it (`DB_NAME=hospitalos_restore`) and check:
    ```bash
    python manage.py migrate --check        # exits non-zero if the code expects newer migrations

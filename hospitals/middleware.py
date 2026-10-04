@@ -1,3 +1,5 @@
+from django.db import connection
+
 from .models import Membership
 
 SESSION_KEY = "hospital_id"
@@ -32,4 +34,16 @@ class CurrentHospitalMiddleware:
             if membership is not None:
                 request.membership = membership
                 request.hospital = membership.hospital
-        return self.get_response(request)
+        set_db_hospital(request.hospital.pk if request.hospital else "")
+        try:
+            return self.get_response(request)
+        finally:
+            # Connections outlive the request (CONN_MAX_AGE), so never leave the scope behind.
+            set_db_hospital("")
+
+
+def set_db_hospital(hospital_id):
+    """Scope PostgreSQL row-level security (hospitals migration 0003) to one hospital; "" lifts it."""
+    if connection.vendor == "postgresql":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('app.hospital_id', %s, false)", [str(hospital_id)])
