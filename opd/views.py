@@ -13,8 +13,8 @@ from hospitals.models import AuditEvent, Membership
 from hospitals.permissions import has_perm, require_perm
 from patients.models import Patient
 
-from .forms import ConsultationForm, DepartmentForm, PrescriptionItemFormSet, ScheduleForm, VisitForm
-from .models import Department, DoctorSchedule, Prescription, Visit
+from .forms import ConsultationForm, DepartmentForm, LeaveForm, PrescriptionItemFormSet, ScheduleForm, VisitForm
+from .models import Department, DoctorLeave, DoctorSchedule, Prescription, Visit
 
 
 @require_perm("opd.book")
@@ -178,15 +178,18 @@ def prescription_print(request, pk):
 @require_perm("opd.setup")
 @require_http_methods(["GET", "POST"])
 def setup(request):
-    """Departments and weekly doctor schedules of the current hospital. Two forms on one page;
-    the submit button's `form` value says which one was posted."""
+    """Departments, weekly doctor schedules and leave/holidays of the current hospital. Three forms on
+    one page; the submit button's `form` value says which one was posted."""
     posted = request.POST.get("form")
     dept_form = DepartmentForm(request.POST if posted == "department" else None, hospital=request.hospital)
     schedule_form = ScheduleForm(request.POST if posted == "schedule" else None, hospital=request.hospital)
-    form = {"department": dept_form, "schedule": schedule_form}.get(posted)
+    leave_form = LeaveForm(request.POST if posted == "leave" else None, hospital=request.hospital, prefix="leave")
+    form = {"department": dept_form, "schedule": schedule_form, "leave": leave_form}.get(posted)
     if form is not None and form.is_valid():
         obj = form.save(commit=False)
         obj.hospital = request.hospital
+        if posted == "leave":
+            obj.created_by = request.user
         obj.save()
         AuditEvent.record(request, f"opd.{posted}.add", obj)
         return redirect("opd_setup")
@@ -195,7 +198,21 @@ def setup(request):
         "schedule_form": schedule_form,
         "departments": Department.objects.filter(hospital=request.hospital),
         "schedules": DoctorSchedule.objects.filter(hospital=request.hospital).select_related("doctor__user", "department"),
+        "leave_form": leave_form,
+        # past leave is kept for the record but not listed; each row counts the patients still booked in it
+        "leaves": [(leave, leave.waiting_visits().count()) for leave in DoctorLeave.objects.filter(
+            hospital=request.hospital, end_date__gte=timezone.localdate()).select_related("doctor__user")],
     })
+
+
+@require_perm("opd.setup")
+@require_POST
+def leave_delete(request, pk):
+    """Withdraw leave entered by mistake or cut short; booking on those dates opens again."""
+    leave = get_object_or_404(DoctorLeave, pk=pk, hospital=request.hospital)
+    AuditEvent.record(request, "opd.leave.delete", leave)
+    leave.delete()
+    return redirect("opd_setup")
 
 
 @require_perm("opd.setup")

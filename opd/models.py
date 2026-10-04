@@ -56,6 +56,41 @@ class DoctorSchedule(models.Model):
         return minutes // self.slot_minutes
 
 
+class DoctorLeave(models.Model):
+    """Dates a doctor does not sit (leave), or with no doctor, dates the whole OPD is closed (holiday).
+    New bookings on these dates are refused; visits already booked stay for reception to rebook."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="doctor_leaves")
+    doctor = models.ForeignKey(Membership, on_delete=models.PROTECT, null=True, blank=True, related_name="leaves",
+                               help_text="Leave empty for a holiday that closes every sitting.")
+    start_date = models.DateField()
+    end_date = models.DateField()
+    reason = models.CharField(max_length=200)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["start_date"]
+        constraints = [models.CheckConstraint(condition=models.Q(end_date__gte=models.F("start_date")), name="leave_ends_on_or_after_start")]
+
+    def __str__(self):
+        who = self.doctor.user if self.doctor_id else "All doctors"
+        return f"{who} off {self.start_date:%d %b %Y}–{self.end_date:%d %b %Y}: {self.reason}"
+
+    @classmethod
+    def covering(cls, schedule, date):
+        """The leave or holiday that closes this sitting on this date, if any."""
+        return cls.objects.filter(
+            models.Q(doctor=schedule.doctor_id) | models.Q(doctor__isnull=True),
+            hospital=schedule.hospital_id, start_date__lte=date, end_date__gte=date,
+        ).first()
+
+    def waiting_visits(self):
+        """Visits still waiting on the covered dates — patients reception has to rebook."""
+        visits = Visit.objects.filter(hospital=self.hospital_id, date__range=(self.start_date, self.end_date), status=Visit.Status.WAITING)
+        return visits.filter(schedule__doctor=self.doctor_id) if self.doctor_id else visits
+
+
 class Visit(models.Model):
     """A patient's place in one sitting's queue on one date. Booked ahead (appointment) or at the
     counter on the day (walk-in); both draw from the same token sequence, so token order is queue order."""

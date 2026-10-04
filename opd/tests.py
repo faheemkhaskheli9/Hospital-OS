@@ -8,7 +8,7 @@ from django.utils import timezone
 from hospitals.models import AuditEvent, Hospital, Membership
 from patients.models import Patient
 
-from .models import Consultation, Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
+from .models import Consultation, Department, DoctorLeave, DoctorSchedule, Prescription, PrescriptionItem, Visit
 
 User = get_user_model()
 Role = Membership.Role
@@ -181,6 +181,50 @@ class VisitTests(TestCase):
         self.client.force_login(self.member("boss", self.a, Role.ADMIN).user)
         self.assertEqual(self.client.post(reverse("schedule_delete", args=[self.s.pk])).status_code, 400)
         self.assertTrue(DoctorSchedule.objects.filter(pk=self.s.pk).exists())
+
+    def test_leave_and_holidays_block_booking(self):
+        admin = self.member("boss", self.a, Role.ADMIN).user
+        week = self.today + timedelta(days=7)
+
+        def add_leave(doctor="", start=self.today, end=week, reason="Annual leave"):
+            return self.client.post(reverse("opd_setup"), {"form": "leave", "leave-doctor": doctor,
+                                    "leave-start_date": start.isoformat(), "leave-end_date": end.isoformat(), "leave-reason": reason})
+
+        Visit.objects.create(hospital=self.a, patient=self.p1, schedule=self.s, date=self.today, token=1, kind="walk_in")
+        self.client.force_login(admin)
+        self.assertRedirects(add_leave(self.doc.pk), reverse("opd_setup"))
+        leave = DoctorLeave.objects.get()
+        self.assertEqual((leave.hospital, leave.doctor, leave.created_by), (self.a, self.doc, admin))
+        self.assertTrue(AuditEvent.objects.filter(action="opd.leave.add", object_id=str(leave.pk)).exists())
+        self.assertContains(self.client.get(reverse("opd_setup")), "1 patient to rebook")
+        # bad input
+        self.assertContains(add_leave(self.doc.pk, start=week, end=self.today), "cannot be before")
+        self.assertContains(add_leave(self.doc.pk, start=self.today - timedelta(days=9), end=self.today - timedelta(days=8)), "have passed")
+        self.assertContains(add_leave(self.doc.pk, reason=" "), "This field is required")
+        self.assertContains(add_leave(self.member("drB", self.b, Role.DOCTOR).pk), "Select a valid choice")
+        self.assertEqual(DoctorLeave.objects.count(), 1)
+
+        # the doctor on leave cannot be booked today or next week; another doctor can
+        self.client.force_login(self.rec.user)
+        self.assertContains(self.book(self.p2), "No OPD for this sitting")
+        self.assertContains(self.book(self.p2, "appointment", date=week), "Annual leave")
+        self.assertRedirects(self.book(self.p2, schedule=self.s2), reverse("opd_queue"))
+        # a holiday (no doctor) closes every sitting
+        self.client.force_login(admin)
+        add_leave(start=self.today + timedelta(days=14), end=self.today + timedelta(days=14), reason="Eid")
+        self.client.force_login(self.rec.user)
+        self.assertContains(self.book(self.p3, "appointment", date=self.today + timedelta(days=14), schedule=self.s2), "Eid")
+
+        # removing is admin-only, tenant-scoped and audited; booking opens again
+        self.assertEqual(self.client.post(reverse("leave_delete", args=[leave.pk])).status_code, 403)
+        self.client.force_login(admin)
+        b_leave = DoctorLeave.objects.create(hospital=self.b, start_date=self.today, end_date=self.today, reason="B holiday")
+        self.assertEqual(self.client.post(reverse("leave_delete", args=[b_leave.pk])).status_code, 404)
+        self.assertNotContains(self.client.get(reverse("opd_setup")), "B holiday")
+        self.client.post(reverse("leave_delete", args=[leave.pk]))
+        self.assertTrue(AuditEvent.objects.filter(action="opd.leave.delete", object_id=str(leave.pk)).exists())
+        self.client.force_login(self.rec.user)
+        self.assertRedirects(self.book(self.p2), reverse("opd_queue"))
 
 
 class ConsultationTests(TestCase):

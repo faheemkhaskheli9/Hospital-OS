@@ -3,7 +3,7 @@ from django.utils import timezone
 
 from hospitals.models import Membership
 
-from .models import Consultation, Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
+from .models import Consultation, Department, DoctorLeave, DoctorSchedule, Prescription, PrescriptionItem, Visit
 
 # A blank row is skipped; at least one filled row is required.
 PrescriptionItemFormSet = forms.inlineformset_factory(
@@ -59,6 +59,9 @@ class VisitForm(forms.ModelForm):
             raise forms.ValidationError("A walk-in is for today; book an appointment for a later date.")
         if date.weekday() != schedule.weekday:
             raise forms.ValidationError(f"This sitting is on {schedule.get_weekday_display()}s; {date:%d %b %Y} is a {date:%A}.")
+        leave = DoctorLeave.covering(schedule, date)
+        if leave:
+            raise forms.ValidationError(f"No OPD for this sitting on {date:%d %b %Y}: {leave}.")
         if Visit.objects.filter(patient=self.patient, schedule=schedule, date=date, status=Visit.Status.WAITING).exists():
             raise forms.ValidationError("This patient is already in that sitting's queue.")
         return data
@@ -108,4 +111,29 @@ class ScheduleForm(forms.ModelForm):
             )
             if clash.exists():
                 raise forms.ValidationError(f"Overlaps this doctor's sitting: {clash.first()}.")
+        return data
+
+
+class LeaveForm(forms.ModelForm):
+    class Meta:
+        model = DoctorLeave
+        fields = ["doctor", "start_date", "end_date", "reason"]
+        widgets = {"start_date": forms.DateInput(attrs={"type": "date"}), "end_date": forms.DateInput(attrs={"type": "date"})}
+        labels = {"start_date": "From", "end_date": "To (inclusive)"}
+
+    def __init__(self, *args, hospital, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["doctor"].queryset = Membership.objects.select_related("user").filter(
+            hospital=hospital, role=Membership.Role.DOCTOR, is_active=True,
+        ).order_by("user__username")
+        self.fields["doctor"].label_from_instance = lambda m: m.user.get_full_name() or m.user.get_username()
+        self.fields["doctor"].empty_label = "All doctors (holiday)"
+
+    def clean(self):
+        data = super().clean()
+        start, end = data.get("start_date"), data.get("end_date")
+        if start and end and end < start:
+            raise forms.ValidationError("The last day cannot be before the first.")
+        if end and end < timezone.localdate():
+            raise forms.ValidationError("Those dates have passed.")
         return data

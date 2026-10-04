@@ -42,4 +42,26 @@
     <tr><td colspan="6">No sittings yet.</td></tr>
   {% endfor %}
 </table>
+
+<h2>Leave and holidays</h2>
+<p>No appointments or walk-ins can be booked on these dates. Patients already booked stay in the queue — call and rebook them.</p>
+<form method="post">
+  {% csrf_token %}
+  {{ leave_form.as_p }}
+  <button type="submit" name="form" value="leave">Add leave</button>
+</form>
+<table>
+  <tr><th>Doctor</th><th>From</th><th>To</th><th>Reason</th><th>Still booked</th><th></th></tr>
+  {% for leave, booked in leaves %}
+    <tr>
+      <td>{% if leave.doctor %}{{ leave.doctor.user.get_full_name|default:leave.doctor.user.get_username }}{% else %}All doctors{% endif %}</td>
+      <td>{{ leave.start_date|date:"d M Y" }}</td><td>{{ leave.end_date|date:"d M Y" }}</td>
+      <td>{{ leave.reason }}</td>
+      <td>{% if booked %}<strong>{{ booked }} patient{{ booked|pluralize }} to rebook</strong>{% else %}—{% endif %}</td>
+      <td><form method="post" action="{% url 'leave_delete' leave.pk %}">{% csrf_token %}<button type="submit">Remove</button></form></td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">No upcoming leave.</td></tr>
+  {% endfor %}
+</table>
 {% endblock %}
