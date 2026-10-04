@@ -26,6 +26,32 @@
   </form>
 {% endif %}
 
+<h2>Nursing chart</h2>
+<table>
+  <tr><th>Time</th><th>BP</th><th>Pulse</th><th>Temp °C</th><th>RR</th><th>SpO₂</th><th>Weight</th><th>Note</th><th>By</th></tr>
+  {% for e in chart %}
+    <tr>
+      <td>{{ e.recorded_at }}</td>
+      <td>{% if e.bp_systolic or e.bp_diastolic %}{{ e.bp_systolic|default:"—" }}/{{ e.bp_diastolic|default:"—" }}{% endif %}</td>
+      <td>{{ e.pulse|default_if_none:"" }}</td>
+      <td>{{ e.temperature_c|default_if_none:"" }}</td>
+      <td>{{ e.resp_rate|default_if_none:"" }}</td>
+      <td>{{ e.spo2|default_if_none:"" }}</td>
+      <td>{{ e.weight_kg|default_if_none:"" }}</td>
+      <td>{{ e.note|linebreaksbr }}</td>
+      <td>{{ e.recorded_by|default:"—" }}</td>
+    </tr>
+  {% empty %}<tr><td colspan="9">No entries yet.</td></tr>{% endfor %}
+</table>
+
+{% if chart_form %}
+  <h3>Add chart entry</h3>
+  <form method="post" action="{% url 'admission_chart' a.pk %}">{% csrf_token %}
+    {{ chart_form.as_p }}
+    <button>Save chart entry</button>
+  </form>
+{% endif %}
+
 {% if discharge_form %}
   <h2>Discharge</h2>
   <form method="post" action="{% url 'admission_discharge' a.pk %}">{% csrf_token %}

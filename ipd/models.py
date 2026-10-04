@@ -2,6 +2,7 @@ from django.conf import settings
 from django.db import models
 
 from hospitals.models import Hospital, Membership
+from opd.models import Vitals
 
 
 class Ward(models.Model):
@@ -119,3 +120,25 @@ class Transfer(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValueError("Transfers are append-only.")
+
+
+class NursingEntry(Vitals):
+    """One row of an admission's nursing chart: a set of vitals, a note, or both. Append-only;
+    a mistake is put right by a later entry that says so."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="+")
+    admission = models.ForeignKey(Admission, on_delete=models.PROTECT, related_name="nursing_entries")
+    note = models.TextField(blank=True)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    recorded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-pk"]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError("Nursing chart entries are append-only.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Nursing chart entries are append-only.")

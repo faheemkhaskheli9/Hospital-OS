@@ -227,3 +227,38 @@ class AdmissionTests(TestCase):
             stay.delete()
         with self.assertRaises(IntegrityError), transaction.atomic():
             Admission.objects.create(hospital=self.a, patient=self.p2, bed=self.bed1, doctor=self.doc, reason="x")
+
+    def test_nursing_chart(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        url = reverse("admission_chart", args=[stay.pk])
+        self.assertEqual(self.client.post(url, {"note": "x"}).status_code, 403)  # receptionist
+
+        self.client.force_login(self.nurse.user)
+        self.assertContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "Save chart entry")
+        self.assertRedirects(self.client.post(url, {"bp_systolic": 120, "bp_diastolic": 80, "spo2": 97}), reverse("admission_detail", args=[stay.pk]))
+        self.assertContains(self.client.post(url, {}), "at least one vital sign or a note", status_code=400)
+        self.assertContains(self.client.post(url, {"spo2": 101}), "less than or equal to 100", status_code=400)
+        self.client.force_login(self.doc.user)
+        self.client.post(url, {"note": "Patient comfortable overnight"})
+        entries = list(stay.nursing_entries.all())  # newest first
+        self.assertEqual([(e.recorded_by, e.hospital) for e in entries], [(self.doc.user, self.a), (self.nurse.user, self.a)])
+        self.assertEqual((entries[1].bp_systolic, entries[1].spo2, entries[1].pulse), (120, 97, None))
+        detail = self.client.get(reverse("admission_detail", args=[stay.pk]))
+        self.assertContains(detail, "120/80")
+        self.assertContains(detail, "Patient comfortable overnight")
+        self.assertEqual(AuditEvent.objects.filter(action="ipd.nursing.add", object_id=str(stay.pk)).count(), 2)
+
+        with self.assertRaises(ValueError):
+            entries[0].save()
+        with self.assertRaises(ValueError):
+            entries[0].delete()
+        self.client.force_login(self.b_doc.user)
+        self.assertEqual(self.client.post(url, {"note": "x"}).status_code, 404)
+
+        self.client.force_login(self.doc.user)
+        self.client.post(reverse("admission_discharge", args=[stay.pk]), {"outcome": "recovered", "final_diagnosis": "Typhoid"})
+        self.assertEqual(self.client.post(url, {"note": "late"}).status_code, 400)  # chart closed
+        self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "Save chart entry")
+        self.assertEqual(stay.nursing_entries.count(), 2)

@@ -90,7 +90,14 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - `ipd.admission.add`, `ipd.admission.transfer`, `ipd.admission.discharge`, `ipd.admission.view`, `ipd.discharge_summary.view` write an `AuditEvent`
   - Tests (`ipd/tests.py`, +3): admit + board occupancy + bed/patient double-booking + foreign/non-doctor/non-free choices + occupied bed and ward guards; transfer + discharge + summary + re-admission + audit; roles, tenant scope, model-level freeze, DB constraint. Suite: 40 tests
   - Not covered yet: admit/transfer races are untested under real concurrency (SQLite); discharge is any doctor of the hospital, not only the attending one; no change of attending doctor; no link from an OPD visit to the admission; discharge medications are free text (not a prescription); no bed charges (billing M6); a discharge cannot be corrected or reversed
-- [ ] Nursing notes and vitals charting
+- [x] **Nursing notes and vitals charting** (branch `feat/m1-foundation`, 2026-10-04)
+  - Vitals fields moved into an abstract `opd.Vitals` model (BP, pulse, temperature, respiratory rate, SpO₂, weight; same range validators) that both `opd.Consultation` and the new IPD chart inherit — no schema change for consultations
+  - `ipd.NursingEntry`: hospital, admission, vitals, free-text note, recorded by/at. Append-only (`save()` on an existing row and `delete()` raise); a mistake is put right by a later entry
+  - New permission `ipd.chart` (nurse, doctor). `/ipd/admissions/<id>/chart/` (POST) adds an entry: at least one vital or a note required, out-of-range values rejected (400 with the form re-shown); a discharged admission's chart is closed (400); receptionist 403, another hospital 404
+  - Admission page shows the chart newest first (time, BP, pulse, temp, RR, SpO₂, weight, note, by) and the entry form to nurses/doctors while the stay is open. The page's context is built in one helper (`_render_admission`) now also used for the discharge-form error page
+  - `ipd.nursing.add` writes an `AuditEvent` (object = the admission; no clinical content)
+  - Tests (`ipd/tests.py`, +1): nurse + doctor entries, empty/out-of-range rejected, audit count, model-level freeze, roles, tenant scope, closed after discharge. Suite: 41 tests
+  - Not covered yet: no correction chain (unlike consultations); no abnormal-value flags, trend graph or fluid input/output; no medication administration record (MAR) — needs the pharmacy catalogue (M5); chart not printed on the discharge summary
 
 ## Milestone 4 — Lab
 - [ ] Test catalogue with reference ranges

@@ -9,7 +9,7 @@ from hospitals.permissions import has_perm, require_perm
 
 from patients.models import Patient
 
-from .forms import AdmissionForm, BedsForm, BedStatusForm, DischargeForm, RoomForm, TransferForm, WardForm
+from .forms import AdmissionForm, BedsForm, BedStatusForm, DischargeForm, NursingEntryForm, RoomForm, TransferForm, WardForm
 from .models import Admission, Bed, Room, Transfer, Ward
 
 
@@ -130,17 +130,44 @@ def _admission(request, pk):
     )
 
 
+def _render_admission(request, admission, status=200, **forms):
+    """The admission page; `forms` overrides a blank form with a posted one that failed validation."""
+    def can(perm):
+        return admission.discharged_at is None and has_perm(request.membership, perm)
+
+    return render(request, "ipd/admission.html", {
+        "a": admission,
+        "transfers": admission.transfers.select_related("from_bed__room__ward", "to_bed__room__ward", "moved_by"),
+        "chart": admission.nursing_entries.select_related("recorded_by"),
+        "transfer_form": TransferForm(hospital=request.hospital) if can("ipd.transfer") else None,
+        "chart_form": NursingEntryForm() if can("ipd.chart") else None,
+        "discharge_form": DischargeForm() if can("ipd.discharge") else None,
+        **forms,
+    }, status=status)
+
+
 @require_perm("consultation.view")
 def admission_detail(request, pk):
     admission = _admission(request, pk)
     AuditEvent.record(request, "ipd.admission.view", admission)
-    is_open = admission.discharged_at is None
-    return render(request, "ipd/admission.html", {
-        "a": admission,
-        "transfers": admission.transfers.select_related("from_bed__room__ward", "to_bed__room__ward", "moved_by"),
-        "transfer_form": TransferForm(hospital=request.hospital) if is_open and has_perm(request.membership, "ipd.transfer") else None,
-        "discharge_form": DischargeForm() if is_open and has_perm(request.membership, "ipd.discharge") else None,
-    })
+    return _render_admission(request, admission)
+
+
+@require_perm("ipd.chart")
+@require_POST
+def admission_chart(request, pk):
+    """Adds a row to the nursing chart: vitals, a note, or both."""
+    admission = _admission(request, pk)
+    if admission.discharged_at:
+        return HttpResponseBadRequest("This patient is discharged; the chart is closed.")
+    form = NursingEntryForm(request.POST)
+    if not form.is_valid():
+        return _render_admission(request, admission, status=400, chart_form=form)
+    entry = form.save(commit=False)
+    entry.hospital, entry.admission, entry.recorded_by = request.hospital, admission, request.user
+    entry.save()
+    AuditEvent.record(request, "ipd.nursing.add", admission)
+    return redirect("admission_detail", admission.pk)
 
 
 @require_perm("ipd.transfer")
@@ -173,9 +200,7 @@ def admission_discharge(request, pk):
     if admission.discharged_at:
         return HttpResponseBadRequest("This patient is already discharged.")
     if not form.is_valid():
-        return render(request, "ipd/admission.html", {
-            "a": admission, "transfers": admission.transfers.all(), "discharge_form": form,
-        }, status=400)
+        return _render_admission(request, admission, status=400, discharge_form=form)
     with transaction.atomic():
         if Admission.objects.select_for_update().get(pk=admission.pk).discharged_at:
             return HttpResponseBadRequest("This patient is already discharged.")

@@ -2,7 +2,7 @@ from django import forms
 
 from hospitals.models import Membership
 
-from .models import Admission, Bed, Room, Ward
+from .models import Admission, Bed, NursingEntry, Room, Ward
 
 
 class WardForm(forms.ModelForm):
@@ -103,6 +103,19 @@ class TransferForm(forms.Form):
     def __init__(self, *args, hospital, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["to_bed"].queryset = free_beds(hospital)
+
+
+class NursingEntryForm(forms.ModelForm):
+    class Meta:
+        model = NursingEntry
+        fields = [*NursingEntry.VITAL_FIELDS, "note"]
+        widgets = {"note": forms.Textarea(attrs={"rows": 3})}
+
+    def clean(self):
+        data = super().clean()
+        if not self.errors and all(data.get(f) in (None, "") for f in self.Meta.fields):
+            raise forms.ValidationError("Record at least one vital sign or a note.")
+        return data
 
 
 class DischargeForm(forms.ModelForm):

@@ -85,14 +85,11 @@ class Visit(models.Model):
         return f"Token {self.token} · {self.date}"
 
 
-class Consultation(models.Model):
-    """One entry of a visit's consultation record. Append-only: a correction is a new entry that
-    points at the one it replaces (`corrects`), so what was written before stays readable."""
+class Vitals(models.Model):
+    """Vital signs, all optional and range-checked; shared by OPD consultations and IPD nursing charts."""
 
-    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="consultations")
-    visit = models.ForeignKey(Visit, on_delete=models.PROTECT, related_name="consultations")
-    corrects = models.OneToOneField("self", on_delete=models.PROTECT, null=True, blank=True, editable=False, related_name="corrected_by")
-    correction_reason = models.CharField(max_length=200, blank=True)
+    VITAL_FIELDS = ["bp_systolic", "bp_diastolic", "pulse", "temperature_c", "resp_rate", "spo2", "weight_kg"]
+
     bp_systolic = models.PositiveSmallIntegerField("BP systolic (mmHg)", null=True, blank=True, validators=[MinValueValidator(40), MaxValueValidator(300)])
     bp_diastolic = models.PositiveSmallIntegerField("BP diastolic (mmHg)", null=True, blank=True, validators=[MinValueValidator(20), MaxValueValidator(200)])
     pulse = models.PositiveSmallIntegerField("Pulse (/min)", null=True, blank=True, validators=[MinValueValidator(20), MaxValueValidator(250)])
@@ -100,7 +97,20 @@ class Consultation(models.Model):
     resp_rate = models.PositiveSmallIntegerField("Respiratory rate (/min)", null=True, blank=True, validators=[MinValueValidator(4), MaxValueValidator(80)])
     spo2 = models.PositiveSmallIntegerField("SpO₂ (%)", null=True, blank=True, validators=[MinValueValidator(50), MaxValueValidator(100)])
     weight_kg = models.DecimalField("Weight (kg)", max_digits=4, decimal_places=1, null=True, blank=True, validators=[MinValueValidator(Decimal("0.2")), MaxValueValidator(400)])
-    complaint = models.TextField("Presenting complaint")
+
+    class Meta:
+        abstract = True
+
+
+class Consultation(Vitals):
+    """One entry of a visit's consultation record. Append-only: a correction is a new entry that
+    points at the one it replaces (`corrects`), so what was written before stays readable."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="consultations")
+    visit = models.ForeignKey(Visit, on_delete=models.PROTECT, related_name="consultations")
+    corrects = models.OneToOneField("self", on_delete=models.PROTECT, null=True, blank=True, editable=False, related_name="corrected_by")
+    correction_reason = models.CharField(max_length=200, blank=True)
+    complaint =models.TextField("Presenting complaint")
     diagnosis = models.TextField(blank=True)
     notes = models.TextField(blank=True)
     written_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
