@@ -204,6 +204,7 @@ class Payment(AppendOnly):
         BANK = "bank", "Bank transfer"
 
     hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="payments")
+    number = models.PositiveIntegerField()  # receipt number, 1, 2, ... per hospital
     patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="payments")
     visit = models.ForeignKey("opd.Visit", on_delete=models.PROTECT, null=True, blank=True, related_name="payments")
     admission = models.ForeignKey("ipd.Admission", on_delete=models.PROTECT, null=True, blank=True, related_name="payments")
@@ -219,11 +220,18 @@ class Payment(AppendOnly):
         constraints = [
             one_owner("payment_for_visit_or_admission"),
             models.CheckConstraint(condition=Q(amount__gt=0), name="payment_amount_positive"),
+            models.UniqueConstraint(fields=["hospital", "number"], name="receipt_number_unique_per_hospital"),
         ]
 
     @property
     def signed(self):
         return -self.amount if self.kind == self.Kind.REFUND else self.amount
+
+
+def next_number(model, hospital):
+    """The hospital's next invoice or receipt number. Locks the hospital row, so call inside the transaction that saves it."""
+    Hospital.objects.select_for_update().get(pk=hospital.pk)
+    return (model.objects.filter(hospital=hospital).aggregate(n=models.Max("number"))["n"] or 0) + 1
 
 
 def is_open_stay(owner):

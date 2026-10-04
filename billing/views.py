@@ -3,13 +3,12 @@ from decimal import Decimal
 
 from django import forms
 from django.db import transaction
-from django.db.models import Max
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
-from hospitals.models import AuditEvent, Hospital
+from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
 from ipd.models import Admission, Bed, Ward
 from lab.models import LabTest
@@ -17,7 +16,7 @@ from opd.models import Department, Visit
 from patients.models import Patient
 from pharmacy.models import Medicine
 
-from .models import Charge, Invoice, Payment, Service, cancel_charges, is_open_stay, statement
+from .models import Charge, Invoice, Payment, Service, cancel_charges, is_open_stay, next_number, statement
 
 # tariff kind -> (catalogue model, price field, heading)
 TARIFFS = {
@@ -189,6 +188,7 @@ def payment_add(request, kind, pk):
         payment = form.save(commit=False)
         payment.hospital, payment.patient_id, payment.received_by = request.hospital, owner.patient_id, request.user
         setattr(payment, kind, owner)
+        payment.number = next_number(Payment, request.hospital)
         payment.save()
         AuditEvent.record(request, f"billing.{payment.kind}.add", payment)
     return redirect("billing_account", kind, pk)
@@ -265,9 +265,7 @@ def invoice_issue(request, kind, pk):
         charges = list(owner.charges.filter(invoice__isnull=True, cancelled_at__isnull=True))
         if not charges:
             return HttpResponseBadRequest("Nothing to invoice.")
-        Hospital.objects.select_for_update().get(pk=request.hospital.pk)  # serialises invoice numbers
-        number = (Invoice.objects.filter(hospital=request.hospital).aggregate(n=Max("number"))["n"] or 0) + 1
-        invoice = Invoice.objects.create(hospital=request.hospital, number=number, patient_id=owner.patient_id, total=sum(c.amount for c in charges),
+        invoice = Invoice.objects.create(hospital=request.hospital, number=next_number(Invoice, request.hospital), patient_id=owner.patient_id, total=sum(c.amount for c in charges),
                                          issued_by=request.user, **{kind: owner})
         # ponytail: queryset update skips Charge.save's guard; it only ever writes `invoice`, once
         Charge.objects.filter(pk__in=[c.pk for c in charges]).update(invoice=invoice)

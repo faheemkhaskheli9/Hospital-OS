@@ -187,13 +187,22 @@ class BillingTests(TestCase):
 
     def test_payment_receipt_printable_audited_and_tenant_scoped(self):
         visit = self.book()
+        stay = Admission.objects.create(hospital=self.a, patient=self.patient, bed=self.icu_bed, doctor=self.doc, reason="Sepsis")
+        # another hospital's receipts do not use up this hospital's numbers (rows on the stay, so the visit's balance is untouched)
+        for n in (1, 2):
+            Payment.objects.create(hospital=self.b, patient=self.patient, admission=stay, kind="deposit", method="cash", amount=1, number=n)
         self.client.force_login(self.member("cash", self.a, Role.BILLING).user)
         self.pay("visit", visit.pk, kind="payment", method="card", amount="600", note="Part payment")
-        payment = Payment.objects.get()
+        self.pay("admission", stay.pk, kind="deposit", amount="100")
+        payment, second = Payment.objects.filter(hospital=self.a).order_by("pk")
+        self.assertEqual((payment.number, second.number), (1, 2))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Payment.objects.create(hospital=self.a, patient=self.patient, admission=stay, kind="deposit", method="cash", amount=1, number=2)
         url = reverse("billing_receipt", args=[payment.pk])
         self.assertContains(self.client.get(reverse("billing_account", args=["visit", visit.pk])), url)
+        self.assertContains(self.client.get(reverse("billing_cash_report")), f'<a href="{url}">#1</a>', html=True)
         page = self.client.get(url)
-        for text in (f"Payment receipt #{payment.pk}", "Pat One", "A-1", "Card", "Part payment", "600.00", "Balance due: PKR 900"):
+        for text in ("Payment receipt #1", "Pat One", "A-1", "Card", "Part payment", "600.00", "Balance due: PKR 900"):
             self.assertContains(page, text)
         self.assertTrue(AuditEvent.objects.filter(action="billing.receipt.view", object_id=str(payment.pk)).exists())
         self.client.force_login(self.doc.user)
@@ -359,7 +368,7 @@ class BillingTests(TestCase):
         with self.assertRaises(ValueError):
             payment.delete()
         with self.assertRaises(IntegrityError), transaction.atomic():
-            Payment.objects.create(hospital=self.a, patient=self.patient, visit=visit, kind="payment", method="cash", amount=0)
+            Payment.objects.create(hospital=self.a, patient=self.patient, visit=visit, kind="payment", method="cash", amount=0, number=99)
 
     def test_census_and_revenue_report(self):
         at = lambda days_ago, hour: timezone.make_aware(datetime.combine(self.today - timedelta(days=days_ago), time(hour)))

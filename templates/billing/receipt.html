@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Receipt #{{ payment.pk }} · {{ patient.mrn }}</title>
+  <title>Receipt #{{ payment.number }} · {{ patient.mrn }}</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 480px; margin: 24px auto; padding: 0 16px; }
     table { border-collapse: collapse; width: 100%; }
@@ -12,7 +12,7 @@
   </style>
 </head>
 <body>
-  <h1>{{ request.hospital.name }} · {{ payment.get_kind_display }} receipt #{{ payment.pk }}</h1>
+  <h1>{{ request.hospital.name }} · {{ payment.get_kind_display }} receipt #{{ payment.number }}</h1>
   <p><strong>{{ patient.full_name }}</strong> · MRN {{ patient.mrn }}</p>
   <p>{% if payment.visit %}OPD {{ owner.date }}, {{ owner.schedule.department }}, token {{ owner.token }}{% else %}Inpatient stay from {{ owner.admitted_at|date:"d M Y" }}{% if owner.discharged_at %} – {{ owner.discharged_at|date:"d M Y" }}{% endif %}{% endif %}</p>
   <table>
