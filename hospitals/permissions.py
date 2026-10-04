@@ -9,14 +9,14 @@ from .models import Membership
 Role = Membership.Role
 ROLE_PERMISSIONS = {
     Role.ADMIN: {"patient.view", "patient.register", "staff.manage", "opd.setup", "opd.book", "opd.queue",
-                 "ipd.setup", "ipd.board", "ipd.bed_status", "ipd.admit", "lab.setup"},
+                 "ipd.setup", "ipd.board", "ipd.bed_status", "ipd.admit", "lab.setup", "pharmacy.catalogue"},
     Role.RECEPTIONIST: {"patient.view", "patient.register", "opd.book", "opd.queue", "ipd.board", "ipd.admit"},
     Role.DOCTOR: {"patient.view", "opd.queue", "opd.consult", "opd.prescribe", "consultation.view", "ipd.board",
                   "ipd.admit", "ipd.transfer", "ipd.discharge", "ipd.chart", "lab.order", "lab.cancel", "lab.report"},
     Role.NURSE: {"patient.view", "opd.queue", "consultation.view", "ipd.board", "ipd.bed_status", "ipd.transfer",
                  "ipd.chart", "lab.collect", "lab.report"},
     Role.LAB_TECH: {"patient.view", "lab.collect", "lab.work", "lab.cancel", "lab.report"},
-    Role.PHARMACIST: {"patient.view"},
+    Role.PHARMACIST: {"patient.view", "pharmacy.catalogue", "pharmacy.stock"},
     Role.BILLING: {"patient.view"},
 }
 

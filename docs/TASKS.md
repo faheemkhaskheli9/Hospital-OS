@@ -121,7 +121,17 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Not covered yet: a reported result cannot be corrected or amended (needs a correction chain like consultations); no sample barcode/accession number or specimen-rejection reasons list; any doctor (not only the ordering one) can cancel; the same test can be ordered twice while one is open; no critical-value alert to the doctor; no verification step (second tech/pathologist sign-off) before release; no lab charges (billing M6)
 
 ## Milestone 5 — Pharmacy
-- [ ] Medicine catalogue, batches with expiry, stock movements
+- [x] **Medicine catalogue, batches with expiry, stock movements** (branch `feat/m1-foundation`, 2026-10-04)
+  - New `pharmacy` app: `Medicine` (hospital, generic name, strength, form tablet / capsule / syrup / injection / infusion / cream / drops / inhaler / other, reorder level, active flag; unique name + strength + form per hospital, checked case-insensitively by the form). Stock is counted in units of the form. Never deleted: a retired medicine is deactivated
+  - `Batch` (hospital, medicine, batch no. stored upper-case and unique per medicine, expiry = last usable day). Never edited or deleted: a wrong batch is written off and received again
+  - `StockMovement`: the append-only stock ledger (received / adjusted / dispensed, signed quantity, reason, by/at). **On-hand is derived, not stored** — a batch's balance is the sum of its movements, so the ledger always explains the number. DB checks: quantity ≠ 0, received > 0, dispensed < 0 (the dispensing task will write these)
+  - New permissions: `pharmacy.catalogue` (admin, pharmacist) — list, add, edit, toggle medicines; `pharmacy.stock` (pharmacist) — receive and adjust. Doctor, nurse, receptionist, lab tech, billing 403; another hospital's medicine or batch 404. Header shows "Pharmacy" to admins and pharmacists
+  - `/pharmacy/medicines/`: catalogue + add form; per medicine **usable** stock (expiry today or later), **expiring ≤ 90 days**, and **expired but not written off**; "LOW" when usable ≤ reorder level
+  - `/pharmacy/medicines/<id>/`: batches oldest expiry first with on-hand and EXPIRED / expiring-soon marks, receive form, a per-batch adjust form, the last 100 ledger lines, and the medicine's edit form
+  - Receive (`/pharmacy/medicines/<id>/receive/`): creates the batch or tops up the same batch no.; rejected: an already-expired expiry, quantity < 1, a known batch no. with a different expiry. Adjust (`/pharmacy/batches/<id>/adjust/`): signed non-zero quantity + required reason; runs with the batch row locked and is refused (400) if the balance would go below zero
+  - `pharmacy.medicine.add`, `pharmacy.medicine.update`, `pharmacy.stock.receive`, `pharmacy.stock.adjust` write an `AuditEvent` (object = the medicine / the movement)
+  - Tests (`pharmacy/tests.py`, 5): roles + tenant scope (admin cannot move stock, foreign medicine/batch 404); catalogue duplicate rule + edit + toggle + audit; receive top-up, expiry conflict, expired and zero rejected, usable / expiring / expired totals; adjust never below zero, reason required; model-level freeze + DB checks. Suite: 53 tests
+  - Not covered yet: no purchase or sale price per batch (billing M6 tariffs will need a sale price); no supplier records or purchase orders/GRN; no brand names or pack sizes (strips vs tablets); no stock-count (cycle count) screen; no expiry/low-stock alert beyond the list flags; prescriptions are still free text — the dispensing task must link them to `Medicine` and pick batches first-expiry-first; the batch lock is untested under real concurrency (SQLite)
 - [ ] Dispensing against prescriptions
 
 ## Milestone 6 — Billing

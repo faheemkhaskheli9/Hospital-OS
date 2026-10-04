@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Pharmacy stock{% endblock %}
+{% block content %}
+<h1>Medicines and stock</h1>
+
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit">Add medicine</button>
+</form>
+<table>
+  <tr><th>Medicine</th><th>Usable</th><th>Expiring ≤ {{ near_days }} days</th><th>Expired (not written off)</th><th>Active</th><th></th></tr>
+  {% for m in medicines %}
+    <tr>
+      <td><a href="{% url 'pharmacy_medicine' m.pk %}">{{ m }}</a></td>
+      <td>{{ m.usable }}{% if m.is_active and m.usable <= m.reorder_level %} <strong style="color:#b00020">LOW</strong>{% endif %}</td>
+      <td>{{ m.expiring|default:"" }}</td>
+      <td>{% if m.expired %}<strong style="color:#b00020">{{ m.expired }}</strong>{% endif %}</td>
+      <td>{{ m.is_active|yesno }}</td>
+      <td><form method="post" action="{% url 'pharmacy_medicine_toggle' m.pk %}">{% csrf_token %}<button type="submit">{% if m.is_active %}Deactivate{% else %}Reactivate{% endif %}</button></form></td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">No medicines yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

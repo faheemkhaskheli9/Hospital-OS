@@ -1,0 +1,11 @@
+from django.urls import path
+
+from . import views
+
+urlpatterns = [
+    path("medicines/", views.medicines, name="pharmacy_medicines"),
+    path("medicines/<int:pk>/", views.medicine_detail, name="pharmacy_medicine"),
+    path("medicines/<int:pk>/toggle/", views.medicine_toggle, name="pharmacy_medicine_toggle"),
+    path("medicines/<int:pk>/receive/", views.receive, name="pharmacy_receive"),
+    path("batches/<int:pk>/adjust/", views.adjust, name="pharmacy_adjust"),
+]

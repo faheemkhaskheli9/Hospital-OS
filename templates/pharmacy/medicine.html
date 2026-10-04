@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}{{ m }}{% endblock %}
+{% block content %}
+<h1>{{ m }}{% if not m.is_active %} (inactive){% endif %}</h1>
+<p><a href="{% url 'pharmacy_medicines' %}">All medicines</a></p>
+
+<h2>Batches</h2>
+<table>
+  <tr><th>Batch no.</th><th>Expiry</th><th>On hand</th><th></th></tr>
+  {% for b in batches %}
+    <tr>
+      <td>{{ b.batch_no }}</td>
+      <td>{{ b.expiry|date:"d M Y" }}{% if b.is_expired %} <strong style="color:#b00020">EXPIRED</strong>{% elif b.near_expiry %} <strong>expiring soon</strong>{% endif %}</td>
+      <td>{{ b.on_hand }}</td>
+      <td>
+        {% if can_stock %}
+          <form method="post" action="{% url 'pharmacy_adjust' b.pk %}" style="display:inline">
+            {% csrf_token %}
+            {% if adjust_batch.pk == b.pk %}{{ adjust_form.non_field_errors }}{{ adjust_form.quantity.errors }}{{ adjust_form.reason.errors }}{% endif %}
+            <input name="quantity" type="number" required placeholder="± qty" style="width:6em">
+            <input name="reason" required maxlength="200" placeholder="Reason">
+            <button type="submit">Adjust</button>
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="4">No stock received yet.</td></tr>
+  {% endfor %}
+</table>
+
+{% if can_stock %}
+  <h2>Receive stock</h2>
+  <form method="post" action="{% url 'pharmacy_receive' m.pk %}">
+    {% csrf_token %}
+    {{ receive_form.as_p }}
+    <button type="submit">Receive</button>
+  </form>
+{% endif %}
+
+<h2>Stock ledger</h2>
+<table>
+  <tr><th>When</th><th>Batch</th><th>Kind</th><th>Qty</th><th>Reason</th><th>By</th></tr>
+  {% for mv in movements %}
+    <tr><td>{{ mv.created_at|date:"d M Y H:i" }}</td><td>{{ mv.batch.batch_no }}</td><td>{{ mv.get_kind_display }}</td>
+        <td>{% if mv.quantity > 0 %}+{% endif %}{{ mv.quantity }}</td><td>{{ mv.reason }}</td><td>{{ mv.created_by }}</td></tr>
+  {% empty %}
+    <tr><td colspan="6">No movements yet.</td></tr>
+  {% endfor %}
+</table>
+
+<h2>Details</h2>
+<form method="post">
+  {% csrf_token %}
+  {{ form.as_p }}
+  <button type="submit">Save</button>
+</form>
+{% endblock %}

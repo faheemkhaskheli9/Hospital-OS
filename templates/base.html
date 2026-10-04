@@ -22,6 +22,7 @@
         {% if request.membership.role == "admin" %}· <a href="{% url 'staff_list' %}">Staff</a> · <a href="{% url 'opd_setup' %}">OPD setup</a> · <a href="{% url 'ipd_setup' %}">IPD setup</a> · <a href="{% url 'lab_setup' %}">Lab setup</a>{% endif %}
         {% if request.membership.role in "admin receptionist doctor nurse" %}· <a href="{% url 'opd_queue' %}">OPD queue</a> · <a href="{% url 'ipd_board' %}">Bed board</a>{% endif %}
         {% if request.membership.role in "nurse lab_tech" %}· <a href="{% url 'lab_worklist' %}">Lab worklist</a>{% endif %}
+        {% if request.membership.role in "admin pharmacist" %}· <a href="{% url 'pharmacy_medicines' %}">Pharmacy</a>{% endif %}
         · <a href="{% url 'choose_hospital' %}">Switch hospital</a>
         <form method="post" action="{% url 'logout' %}" style="display:inline">{% csrf_token %}<button>Log out</button></form>
       </span>

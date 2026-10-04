@@ -33,6 +33,11 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   sample through `/lab/worklist/` (collected → received → result), and
   `/lab/orders/<id>/` is the printable report with high/low flags. A result
   keeps the reference range it was read against.
+- Pharmacy: admins and pharmacists keep the medicine catalogue
+  (`/pharmacy/medicines/`); pharmacists receive stock into batches with an
+  expiry date and adjust it with a reason. Stock on hand is the sum of an
+  append-only ledger, never below zero, with usable, expiring-soon and expired
+  quantities and a low-stock flag per medicine.
 
 ## Run locally
 ```bash
