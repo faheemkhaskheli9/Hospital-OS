@@ -1,4 +1,5 @@
 import re
+from datetime import timedelta
 from importlib import import_module
 from io import StringIO
 from unittest import skipUnless
@@ -9,6 +10,7 @@ from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connection, transaction
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from patients.models import Patient
 
@@ -78,6 +80,36 @@ class StaffManagementTests(TestCase):
         own.refresh_from_db()
         self.b_staff.refresh_from_db()
         self.assertEqual((own.role, self.b_staff.role), (Role.ADMIN, Role.NURSE))
+
+    def test_audit_log_is_admin_only_tenant_scoped_filtered_and_audited(self):
+        p = Patient.objects.create(hospital=self.a, mrn="A-000001", full_name="Ali", sex="M")
+        other = Patient.objects.create(hospital=self.a, mrn="A-000002", full_name="Sara", sex="F")
+        b_p = Patient.objects.create(hospital=self.b, mrn="B-000001", full_name="Bea", sex="F")
+        event = lambda h, user, action, obj: AuditEvent.objects.create(
+            hospital=h, actor=user, action=action, object_type=obj._meta.label_lower, object_id=str(obj.pk))
+        event(self.a, self.rec, "patient.view", p)
+        event(self.a, self.admin, "patient.list", p)
+        event(self.a, self.rec, "patient.view", other)
+        event(self.b, self.b_staff.user, "patient.view", b_p)
+        url = reverse("audit_log")
+
+        self.client.force_login(self.rec)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.admin)
+        rows = lambda **q: [(e.actor.username if e.actor else None, e.action, e.object_id)
+                            for e in self.client.get(url, q).context["page"]]
+        # Another hospital's event never shows; opening the page is itself logged
+        self.assertNotIn(("bee", "patient.view", str(b_p.pk)), rows())
+        self.assertEqual(AuditEvent.objects.filter(hospital=self.a, action="audit.view", actor=self.admin).count(), 1)
+        self.assertEqual(rows(mrn="a-000001"), [("boss", "patient.list", str(p.pk)), ("rec", "patient.view", str(p.pk))])
+        self.assertEqual(rows(mrn="B-000001"), [])  # another hospital's MRN finds nothing
+        self.assertEqual(rows(user="rec", action="patient."), [("rec", "patient.view", str(other.pk)),
+                                                               ("rec", "patient.view", str(p.pk))])
+        today = timezone.localdate()
+        self.assertEqual(len(rows(action="patient.", **{"from": str(today), "to": str(today)})), 3)
+        self.assertEqual(rows(**{"from": str(today + timedelta(days=1))}), [])
+        self.assertEqual(self.client.get(url, {"to": "2026-13-01"}).status_code, 400)
+        self.assertContains(self.client.get(url, {"user": "rec"}), "patient.view")
 
 
 class OnboardHospitalTests(TestCase):

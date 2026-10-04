@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Audit log{% endblock %}
+{% block content %}
+<h1>Audit log</h1>
+<form method="get">
+  <label>Patient MRN <input name="mrn" value="{{ params.mrn }}"></label>
+  <label>Username <input name="user" value="{{ params.user }}"></label>
+  <label>Action starts with <input name="action" value="{{ params.action }}" placeholder="patient."></label>
+  <label>From <input type="date" name="from" value="{{ params.from }}"></label>
+  <label>To <input type="date" name="to" value="{{ params.to }}"></label>
+  <button type="submit">Filter</button> <a href="{% url 'audit_log' %}">Clear</a>
+</form>
+{% if params.mrn %}
+  {% if patient %}<p>Access to {{ patient.mrn }}: the record itself, its OPD visits and admissions.</p>
+  {% else %}<p role="alert">No patient with MRN {{ params.mrn }} in this hospital.</p>{% endif %}
+{% endif %}
+<p>{{ page.paginator.count }} event{{ page.paginator.count|pluralize }}.</p>
+<table>
+  <tr><th>When</th><th>User</th><th>Action</th><th>Object</th><th>IP</th></tr>
+  {% for e in page %}
+    <tr>
+      <td>{{ e.at|date:"Y-m-d H:i:s" }}</td>
+      <td>{{ e.actor.get_username|default:"(system)" }}</td>
+      <td>{{ e.action }}</td>
+      <td>{{ e.object_type }} #{{ e.object_id }}</td>
+      <td>{{ e.ip|default:"" }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5">No events.</td></tr>
+  {% endfor %}
+</table>
+{% if page.has_other_pages %}
+<p>
+  {% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">Newer</a>{% endif %}
+  Page {{ page.number }} of {{ page.paginator.num_pages }}
+  {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">Older</a>{% endif %}
+</p>
+{% endif %}
+{% endblock %}

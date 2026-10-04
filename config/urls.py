@@ -8,6 +8,7 @@ urlpatterns = [
     path("hospital/choose/", hospital_views.choose_hospital, name="choose_hospital"),
     path("staff/", hospital_views.staff_list, name="staff_list"),
     path("staff/<int:pk>/", hospital_views.staff_update, name="staff_update"),
+    path("audit/", hospital_views.audit_log, name="audit_log"),
     path("patients/", include("patients.urls")),
     path("opd/", include("opd.urls")),
     path("ipd/", include("ipd.urls")),

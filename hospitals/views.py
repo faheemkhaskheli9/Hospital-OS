@@ -1,9 +1,13 @@
 import secrets
+from datetime import date, datetime, time, timedelta
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
@@ -78,3 +82,43 @@ def staff_update(request, pk):
     form.save()
     AuditEvent.record(request, "staff.update", membership)
     return redirect("staff_list")
+
+
+@require_perm("audit.view")
+def audit_log(request):
+    """The current hospital's audit trail, newest first. Filters: patient MRN (the record itself
+    plus its visits and admissions), username, action prefix, local date range."""
+    from ipd.models import Admission
+    from opd.models import Visit
+    from patients.models import Patient
+
+    params = {k: request.GET.get(k, "").strip() for k in ("mrn", "user", "action", "from", "to")}
+    events = AuditEvent.objects.filter(hospital=request.hospital).select_related("actor").order_by("-at", "-pk")
+    try:
+        if params["from"]:
+            start = timezone.make_aware(datetime.combine(date.fromisoformat(params["from"]), time.min))
+            events = events.filter(at__gte=start)
+        if params["to"]:
+            end = timezone.make_aware(datetime.combine(date.fromisoformat(params["to"]) + timedelta(days=1), time.min))
+            events = events.filter(at__lt=end)
+    except ValueError:
+        return HttpResponseBadRequest("Invalid date.")
+    if params["user"]:
+        events = events.filter(actor__username=params["user"])
+    if params["action"]:
+        events = events.filter(action__startswith=params["action"])
+    patient = None
+    if params["mrn"]:
+        patient = Patient.objects.filter(hospital=request.hospital, mrn__iexact=params["mrn"]).first()
+        if patient is None:
+            events = events.none()
+        else:
+            ids = lambda qs: [str(pk) for pk in qs.values_list("pk", flat=True)]
+            events = events.filter(
+                Q(object_type="patients.patient", object_id=str(patient.pk))
+                | Q(object_type="opd.visit", object_id__in=ids(Visit.objects.filter(patient=patient)))
+                | Q(object_type="ipd.admission", object_id__in=ids(Admission.objects.filter(patient=patient)))
+            )
+    page = Paginator(events, 100).get_page(request.GET.get("page"))
+    AuditEvent.record(request, "audit.view", request.hospital)
+    return render(request, "hospitals/audit.html", {"page": page, "params": params, "patient": patient})
