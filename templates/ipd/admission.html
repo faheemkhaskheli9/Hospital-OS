@@ -67,6 +67,9 @@
         {% if o.stopped_at %}<br>Stopped {{ o.stopped_at }} by {{ o.stopped_by|default:"—" }}: {{ o.stop_reason }}{% endif %}</td>
       <td>{{ o.issued }}</td>
       <td>
+        {% if not o.stopped_at %}{% with new=o.new_allergy_matches %}{% if new %}
+          <strong style="color:#b00020">Allergy recorded after this order: {{ new|join:", " }}</strong><br>
+        {% endif %}{% endwith %}{% endif %}
         {% for d in o.administrations.all %}{{ d.recorded_at }} · {{ d.get_status_display }}{% if d.note %} ({{ d.note }}){% endif %} · {{ d.recorded_by|default:"—" }}<br>
         {% empty %}None yet.{% endfor %}
       </td>
@@ -74,6 +77,12 @@
         {% if not o.stopped_at %}
           {% if can_administer %}
             <form method="post" action="{% url 'medication_administer' o.pk %}">{% csrf_token %}
+              {% if mar_order == o.pk %}
+                <div role="alert" style="color:#b00020">
+                  <p><strong>Allergy warning.</strong> Recorded after this order was written: {{ mar_allergy_matches|join:", " }}.</p>
+                  <p><label><input type="checkbox" name="confirm_allergy" value="1"> I have checked the allergy and still want to give it</label></p>
+                </div>
+              {% endif %}
               <select name="status">{% for value, label in administration_statuses %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select>
               <input name="note" placeholder="Note (required if held/refused)" maxlength="200">
               <button>Record dose</button>

@@ -211,8 +211,9 @@ def ward_queue(request):
     return render(request, "pharmacy/ward_queue.html", {"rows": rows})
 
 
-def _render_ward(request, admission, form=None, form_order=None, status=200):
+def _render_ward(request, admission, form=None, form_order=None, status=200, allergy_matches=()):
     return render(request, "pharmacy/ward_dispense.html", {
+        "allergy_matches": allergy_matches,
         "a": admission,
         "orders": admission.medication_orders.select_related("medicine", "ordered_by")
                            .annotate(issued=Coalesce(Sum("dispensings__quantity"), 0) * -1),
@@ -234,6 +235,9 @@ def ward_dispense(request, pk):
     if not form.is_valid():
         return _render_ward(request, admission, form, str(form.data.get("order")), status=400)
     order, quantity = form.cleaned_data["order"], form.cleaned_data["quantity"]
+    allergy_matches = order.new_allergy_matches()  # older allergies were checked when the doctor ordered it
+    if allergy_matches and not request.POST.get("confirm_allergy"):
+        return _render_ward(request, admission, form, str(order.pk), allergy_matches=allergy_matches)
     with transaction.atomic():
         # lock the admission (vs. discharge) and the order (vs. stop), the same locks ipd takes
         if Admission.objects.select_for_update().get(pk=admission.pk).discharged_at:
@@ -242,6 +246,8 @@ def ward_dispense(request, pk):
             return HttpResponseBadRequest("This medication order is stopped; do not issue.")
         short = _take_fefo(request, order.medicine, quantity, f"Ward · admission #{admission.pk}", medication_order=order)
         if short is None:
+            if allergy_matches:
+                AuditEvent.record(request, "pharmacy.ward.allergy_override", order)
             return redirect("pharmacy_ward_dispense", admission.pk)
         form.add_error("quantity", short)
     return _render_ward(request, admission, form, str(order.pk), status=400)

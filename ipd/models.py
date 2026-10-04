@@ -178,6 +178,11 @@ class MedicationOrder(models.Model):
     def delete(self, *args, **kwargs):
         raise ValueError("Medication orders are never deleted.")
 
+    def new_allergy_matches(self):
+        """Active allergies matching this medicine that were recorded after the order was written. The
+        doctor was never warned about these; older ones were warned (and any override audited) at ordering."""
+        return [a for a in self.admission.patient.allergy_matches(self.medicine.name) if a.recorded_at > self.ordered_at]
+
 
 class MedicationAdministration(models.Model):
     """One line of the MAR: a dose given, held or refused against an order. Append-only;

@@ -20,9 +20,16 @@
         {% elif not a.discharged_at %}
           <form method="post">
             {% csrf_token %}
-            {% if form_order == o.pk|stringformat:"s" %}{{ form.non_field_errors }}{{ form.quantity.errors }}{% endif %}
+            {% if form_order == o.pk|stringformat:"s" %}{{ form.non_field_errors }}{{ form.quantity.errors }}
+              {% if allergy_matches %}
+                <div role="alert" style="color:#b00020">
+                  <p><strong>Allergy warning.</strong> Recorded after this order was written: {{ allergy_matches|join:", " }}.</p>
+                  <p><label><input type="checkbox" name="confirm_allergy" value="1"> I have checked the allergy and still want to issue it</label></p>
+                </div>
+              {% endif %}
+            {% endif %}
             <input type="hidden" name="order" value="{{ o.pk }}">
-            <input name="quantity" type="number" min="1" required placeholder="Qty" style="width:5em">
+            <input name="quantity" type="number" min="1" required placeholder="Qty" style="width:5em"{% if form_order == o.pk|stringformat:"s" %} value="{{ form.data.quantity }}"{% endif %}>
             <button type="submit">Issue</button>
           </form>
         {% endif %}

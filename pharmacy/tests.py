@@ -228,6 +228,28 @@ class WardDispensingTests(TestCase):
     def issue(self, admission, order, qty):
         return self.client.post(reverse("pharmacy_ward_dispense", args=[admission.pk]), {"order": order.pk, "quantity": qty})
 
+    def test_allergy_recorded_after_order_warns_before_issue(self):
+        self.stock("SOON", 30, 20)
+        admission, order = self.admit(self.a, "A-1", self.pcm)
+        old = Allergy.objects.create(hospital=self.a, patient=admission.patient, substance="Paracet")  # the doctor saw this one
+        now = timezone.now()
+        Allergy.objects.filter(pk=old.pk).update(recorded_at=now - timedelta(minutes=2))
+        MedicationOrder.objects.filter(pk=order.pk).update(ordered_at=now - timedelta(minutes=1))
+        self.client.force_login(self.pharmacist)
+        self.assertRedirects(self.issue(admission, order, 2), reverse("pharmacy_ward_dispense", args=[admission.pk]))
+
+        Allergy.objects.create(hospital=self.a, patient=admission.patient, substance="PARACETAMOL")
+        page = self.issue(admission, order, 3)
+        self.assertContains(page, "Recorded after this order was written: PARACETAMOL")
+        self.assertContains(page, 'value="3"')  # quantity kept
+        self.assertEqual(StockMovement.objects.filter(kind="dispensed").count(), 1)
+        self.assertContains(self.client.post(reverse("pharmacy_ward_dispense", args=[admission.pk]),
+                                             {"order": order.pk, "quantity": 99, "confirm_allergy": "1"}), "Only 18 usable", status_code=400)
+        self.assertFalse(AuditEvent.objects.filter(action="pharmacy.ward.allergy_override").exists())  # nothing issued, no override
+        self.client.post(reverse("pharmacy_ward_dispense", args=[admission.pk]), {"order": order.pk, "quantity": 3, "confirm_allergy": "1"})
+        self.assertEqual(StockMovement.objects.filter(kind="dispensed").count(), 2)
+        self.assertEqual(list(AuditEvent.objects.filter(action="pharmacy.ward.allergy_override").values_list("object_id", flat=True)), [str(order.pk)])
+
     def test_issue_fefo_charged_to_admission_and_rules(self):
         self.pcm.unit_price = Decimal("2.50")
         self.pcm.save(update_fields=["unit_price"])

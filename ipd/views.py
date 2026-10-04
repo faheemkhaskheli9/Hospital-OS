@@ -248,10 +248,18 @@ def medication_administer(request, pk):
             return error
         if not form.is_valid():
             return _render_admission(request, _admission(request, order.admission_id), status=400, administration_form=form)
+        # an allergy recorded after the order was written: nobody was warned when it was ordered
+        given = form.cleaned_data["status"] == MedicationAdministration.Status.GIVEN
+        allergy_matches = order.new_allergy_matches() if given else []
+        if allergy_matches and not request.POST.get("confirm_allergy"):
+            return _render_admission(request, _admission(request, order.admission_id),
+                                     mar_order=order.pk, mar_allergy_matches=allergy_matches)
         dose = form.save(commit=False)
         dose.hospital, dose.order, dose.recorded_by = request.hospital, order, request.user
         dose.save()
         AuditEvent.record(request, "ipd.medication.administer", dose)
+        if allergy_matches:
+            AuditEvent.record(request, "ipd.mar.allergy_override", dose)
     return redirect("admission_detail", order.admission_id)
 
 

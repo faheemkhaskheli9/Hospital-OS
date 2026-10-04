@@ -1,7 +1,10 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from hospitals.models import AuditEvent, Hospital, Membership
 from patients.models import Allergy, Patient
@@ -280,6 +283,32 @@ class AdmissionTests(TestCase):
         self.assertRedirects(self.client.post(order_url, {**data, "confirm_allergy": "1"}), reverse("admission_detail", args=[stay.pk]))
         order = MedicationOrder.objects.get()
         self.assertTrue(AuditEvent.objects.filter(action="ipd.medication.allergy_override", object_id=str(order.pk)).exists())
+
+    def test_mar_warns_on_allergy_recorded_after_order(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        med = Medicine.objects.create(hospital=self.a, name="Ceftriaxone", strength="1 g", form="injection")
+        old = Allergy.objects.create(hospital=self.a, patient=self.p1, substance="ceftriax")  # known when ordered (doctor warned)
+        order = MedicationOrder.objects.create(hospital=self.a, admission=stay, medicine=med, dose="1 g", frequency="BD")
+        now = timezone.now()
+        Allergy.objects.filter(pk=old.pk).update(recorded_at=now - timedelta(minutes=2))
+        MedicationOrder.objects.filter(pk=order.pk).update(ordered_at=now - timedelta(minutes=1))
+        detail, give = reverse("admission_detail", args=[stay.pk]), reverse("medication_administer", args=[order.pk])
+        self.client.force_login(self.nurse.user)
+        self.assertNotContains(self.client.get(detail), "Allergy recorded after this order")
+        self.assertRedirects(self.client.post(give, {"status": "given"}), detail)  # older allergy: no re-warning
+
+        Allergy.objects.create(hospital=self.a, patient=self.p1, substance="CefTRIAXONE", reaction="anaphylaxis")
+        self.assertContains(self.client.get(detail), "Allergy recorded after this order: Cef")
+        page = self.client.post(give, {"status": "given"})
+        self.assertContains(page, "I have checked the allergy and still want to give it")
+        self.assertEqual(order.administrations.count(), 1)  # nothing written
+        self.assertRedirects(self.client.post(give, {"status": "held", "note": "Allergy, asked doctor"}), detail)  # holding needs no confirm
+        self.assertRedirects(self.client.post(give, {"status": "given", "confirm_allergy": "1"}), detail)
+        dose = order.administrations.first()  # newest first
+        self.assertEqual(dose.status, "given")
+        self.assertEqual(list(AuditEvent.objects.filter(action="ipd.mar.allergy_override").values_list("object_id", flat=True)), [str(dose.pk)])
 
     def test_medication_orders_and_mar(self):
         self.client.force_login(self.rec.user)
