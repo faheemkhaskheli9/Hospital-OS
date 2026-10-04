@@ -138,13 +138,13 @@ def dispense_queue(request):
     return render(request, "pharmacy/dispense_queue.html", {"rows": rows, "rx": rx})
 
 
-def _render_dispense(request, rx, form=None, form_item=None, status=200):
+def _render_dispense(request, rx, form=None, form_item=None, status=200, allergy_matches=()):
     return render(request, "pharmacy/dispense.html", {
         "p": rx,
         "items": rx.items.annotate(dispensed=Coalesce(Sum("dispensings__quantity"), 0) * -1),
         "movements": StockMovement.objects.filter(prescription_item__prescription=rx).select_related("batch__medicine", "created_by")
                                           .annotate(units=F("quantity") * -1),
-        "form": form, "form_item": form_item,
+        "form": form, "form_item": form_item, "allergy_matches": allergy_matches,
         "medicines": Medicine.objects.filter(hospital=request.hospital, is_active=True),
     }, status=status)
 
@@ -162,12 +162,18 @@ def dispense(request, pk):
     if not form.is_valid():
         return _render_dispense(request, rx, form, str(form.data.get("item")), status=400)
     item, medicine, quantity = (form.cleaned_data[k] for k in ("item", "medicine", "quantity"))
+    # the prescriber was warned on the free-text line; this checks the catalogue item actually handed over
+    allergy_matches = rx.visit.patient.allergy_matches(medicine.name)
+    if allergy_matches and not request.POST.get("confirm_allergy"):
+        return _render_dispense(request, rx, form, str(item.pk), allergy_matches=allergy_matches)
     with transaction.atomic():
         # lock the prescription (vs. cancellation); _take_fefo locks the batches
         if Prescription.objects.select_for_update().get(pk=rx.pk).cancelled_at:
             return HttpResponseBadRequest("This prescription was cancelled; do not dispense.")
         short = _take_fefo(request, medicine, quantity, f"Rx #{rx.pk}", prescription_item=item)
         if short is None:
+            if allergy_matches:
+                AuditEvent.record(request, "pharmacy.dispense.allergy_override", item)
             return redirect("pharmacy_dispense", rx.pk)
         form.add_error("quantity", short)
     return _render_dispense(request, rx, form, str(item.pk), status=400)

@@ -11,7 +11,7 @@ from billing.models import Charge, statement
 from hospitals.models import AuditEvent, Hospital, Membership
 from ipd.models import Admission, Bed, MedicationOrder, Room, Ward
 from opd.models import Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
-from patients.models import Patient
+from patients.models import Allergy, Patient
 
 from .models import Batch, Medicine, StockMovement
 
@@ -160,6 +160,26 @@ class DispensingTests(TestCase):
         self.assertEqual(page.context["items"][0].dispensed, 15)
         self.assertTrue(AuditEvent.objects.filter(action="pharmacy.prescription.view", object_id=str(rx.pk)).exists())
         self.assertContains(self.client.get(reverse("pharmacy_dispense_queue")), "1 of 1")
+
+    def test_allergy_warning_before_dispensing(self):
+        self.stock("B1", 300, 20)
+        rx = self.rx()
+        allergy = Allergy.objects.create(hospital=self.a, patient=rx.visit.patient, substance="PARACETAMOL", reaction="rash")
+        self.client.force_login(self.pharmacist)
+        page = self.dispense(rx, 5)  # the catalogue item handed over matches, whatever the prescribed text said
+        self.assertContains(page, "Allergy warning")
+        self.assertContains(page, f'value="{self.pcm.pk}" selected')  # the choice survives the re-render
+        self.assertFalse(StockMovement.objects.filter(kind="dispensed").exists())
+        page = self.client.post(reverse("pharmacy_dispense", args=[rx.pk]), {
+            "item": rx.items.get().pk, "medicine": self.pcm.pk, "quantity": 5, "confirm_allergy": "1"})
+        self.assertRedirects(page, reverse("pharmacy_dispense", args=[rx.pk]))
+        self.assertEqual(StockMovement.objects.filter(kind="dispensed").count(), 1)
+        self.assertEqual(AuditEvent.objects.filter(action="pharmacy.dispense.allergy_override",
+                                                   object_id=str(rx.items.get().pk)).count(), 1)
+        allergy.removed_at, allergy.remove_reason = timezone.now(), "Entered in error"
+        allergy.save(update_fields=["removed_at", "remove_reason"])
+        self.assertRedirects(self.dispense(rx, 1), reverse("pharmacy_dispense", args=[rx.pk]))  # removed allergy: no warning
+        self.assertEqual(AuditEvent.objects.filter(action="pharmacy.dispense.allergy_override").count(), 1)
 
     def test_rejected_requests(self):
         self.stock("B1", 300, 20)

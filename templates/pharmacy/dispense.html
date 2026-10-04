@@ -18,13 +18,20 @@
         {% if not p.cancelled_at %}
           <form method="post">
             {% csrf_token %}
-            {% if form_item == i.pk|stringformat:"s" %}{{ form.non_field_errors }}{{ form.medicine.errors }}{{ form.quantity.errors }}{% endif %}
+            {% if form_item == i.pk|stringformat:"s" %}{{ form.non_field_errors }}{{ form.medicine.errors }}{{ form.quantity.errors }}
+              {% if allergy_matches %}
+                <div role="alert" style="color:#b00020">
+                  <p><strong>Allergy warning.</strong> This medicine matches the patient's recorded allergies: {{ allergy_matches|join:", " }}.</p>
+                  <p><label><input type="checkbox" name="confirm_allergy" value="1"> I have checked the allergy and still want to dispense it</label></p>
+                </div>
+              {% endif %}
+            {% endif %}
             <input type="hidden" name="item" value="{{ i.pk }}">
             <select name="medicine" required>
               <option value="">— catalogue item —</option>
-              {% for m in medicines %}<option value="{{ m.pk }}">{{ m }}</option>{% endfor %}
+              {% for m in medicines %}<option value="{{ m.pk }}"{% if form_item == i.pk|stringformat:"s" and form.data.medicine == m.pk|stringformat:"s" %} selected{% endif %}>{{ m }}</option>{% endfor %}
             </select>
-            <input name="quantity" type="number" min="1" required placeholder="Qty" style="width:5em">
+            <input name="quantity" type="number" min="1" required placeholder="Qty" style="width:5em"{% if form_item == i.pk|stringformat:"s" %} value="{{ form.data.quantity }}"{% endif %}>
             <button type="submit">Dispense</button>
           </form>
         {% endif %}
