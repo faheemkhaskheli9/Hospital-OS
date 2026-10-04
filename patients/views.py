@@ -89,10 +89,29 @@ def allergy_add(request, pk):
     form = AllergyForm(request.POST)
     if not form.is_valid():
         return patient_detail(request, pk, allergy_form=form, status=400)
-    allergy = form.save(commit=False)
-    allergy.hospital, allergy.patient, allergy.recorded_by = request.hospital, patient, request.user
-    allergy.save()
-    AuditEvent.record(request, "patient.allergy.add", allergy)
+    with transaction.atomic():
+        patient = Patient.objects.select_for_update().get(pk=patient.pk)
+        allergy = form.save(commit=False)
+        allergy.hospital, allergy.patient, allergy.recorded_by = request.hospital, patient, request.user
+        allergy.save()
+        if patient.nkda_at:
+            patient.nkda_by = patient.nkda_at = None
+            patient.save(update_fields=["nkda_by", "nkda_at"])
+        AuditEvent.record(request, "patient.allergy.add", allergy)
+    return redirect("patient_detail", pk=patient.pk)
+
+
+@require_perm("allergy.record")
+@require_POST
+def allergy_none(request, pk):
+    """Confirm the patient was asked and has no known allergies (NKDA)."""
+    with transaction.atomic():
+        patient = get_object_or_404(Patient.objects.select_for_update(), pk=pk, hospital=request.hospital)
+        if patient.active_allergies.exists():
+            return HttpResponseBadRequest("The patient has recorded allergies; remove them first if they are wrong.")
+        patient.nkda_by, patient.nkda_at = request.user, timezone.now()
+        patient.save(update_fields=["nkda_by", "nkda_at"])
+        AuditEvent.record(request, "patient.allergy.none", patient)
     return redirect("patient_detail", pk=patient.pk)
 
 

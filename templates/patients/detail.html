@@ -25,9 +25,15 @@
             <input name="reason" placeholder="Reason" required maxlength="200"> <button>Remove</button></form>{% endif %}</td>
     </tr>
   {% empty %}
-    <tr><td colspan="4">No known allergies recorded.</td></tr>
+    <tr><td colspan="4">No allergies recorded.</td></tr>
   {% endfor %}
 </table>
+{% include "patients/_allergy_banner.html" %}
+{% if can_record_allergy and not patient.active_allergies and not patient.nkda_at %}
+  <form method="post" action="{% url 'allergy_none' patient.pk %}">{% csrf_token %}
+    <button>Patient asked: no known allergies</button>
+  </form>
+{% endif %}
 {% if allergy_form %}
   <form method="post" action="{% url 'allergy_add' patient.pk %}">{% csrf_token %}
     {{ allergy_form.as_p }}

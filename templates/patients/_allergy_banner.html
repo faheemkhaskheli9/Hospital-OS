@@ -1,3 +1,7 @@
 {% with allergies=patient.active_allergies %}{% if allergies %}
 <p role="alert" style="color:#b00020"><strong>Allergies:</strong> {{ allergies|join:", " }}</p>
+{% elif patient.nkda_at %}
+<p>No known allergies (confirmed {{ patient.nkda_at|date:"d M Y" }} by {{ patient.nkda_by|default:"—" }})</p>
+{% else %}
+<p role="alert" style="color:#8a5a00"><strong>Allergy status not recorded</strong> — ask the patient before prescribing or giving medicines.</p>
 {% endif %}{% endwith %}
