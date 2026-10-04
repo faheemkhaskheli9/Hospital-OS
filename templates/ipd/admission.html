@@ -31,19 +31,22 @@
 <table>
   <tr><th>Time</th><th>BP</th><th>Pulse</th><th>Temp °C</th><th>RR</th><th>SpO₂</th><th>Weight</th><th>Note</th><th>By</th></tr>
   {% for e in chart %}
+    {% with f=e.vital_flags %}
     <tr>
       <td>{{ e.recorded_at }}</td>
-      <td>{% if e.bp_systolic or e.bp_diastolic %}{{ e.bp_systolic|default:"—" }}/{{ e.bp_diastolic|default:"—" }}{% endif %}</td>
-      <td>{{ e.pulse|default_if_none:"" }}</td>
-      <td>{{ e.temperature_c|default_if_none:"" }}</td>
-      <td>{{ e.resp_rate|default_if_none:"" }}</td>
-      <td>{{ e.spo2|default_if_none:"" }}</td>
+      <td>{% if e.bp_systolic or e.bp_diastolic %}{{ e.bp_systolic|default:"—" }}{% if f.bp_systolic %} <strong class="vflag">{{ f.bp_systolic }}</strong>{% endif %}/{{ e.bp_diastolic|default:"—" }}{% if f.bp_diastolic %} <strong class="vflag">{{ f.bp_diastolic }}</strong>{% endif %}{% endif %}</td>
+      <td>{{ e.pulse|default_if_none:"" }}{% if f.pulse %} <strong class="vflag">{{ f.pulse }}</strong>{% endif %}</td>
+      <td>{{ e.temperature_c|default_if_none:"" }}{% if f.temperature_c %} <strong class="vflag">{{ f.temperature_c }}</strong>{% endif %}</td>
+      <td>{{ e.resp_rate|default_if_none:"" }}{% if f.resp_rate %} <strong class="vflag">{{ f.resp_rate }}</strong>{% endif %}</td>
+      <td>{{ e.spo2|default_if_none:"" }}{% if f.spo2 %} <strong class="vflag">{{ f.spo2 }}</strong>{% endif %}</td>
       <td>{{ e.weight_kg|default_if_none:"" }}</td>
       <td>{{ e.note|linebreaksbr }}</td>
       <td>{{ e.recorded_by|default:"—" }}</td>
     </tr>
+    {% endwith %}
   {% empty %}<tr><td colspan="9">No entries yet.</td></tr>{% endfor %}
 </table>
+<p class="vflag">H / L = outside the adult reference range (high / low).</p>
 
 {% if chart_form %}
   <h3>Add chart entry</h3>

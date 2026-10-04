@@ -135,8 +135,33 @@ class Vitals(models.Model):
     spo2 = models.PositiveSmallIntegerField("SpO₂ (%)", null=True, blank=True, validators=[MinValueValidator(50), MaxValueValidator(100)])
     weight_kg = models.DecimalField("Weight (kg)", max_digits=4, decimal_places=1, null=True, blank=True, validators=[MinValueValidator(Decimal("0.2")), MaxValueValidator(400)])
 
+    # Adult reference ranges (low, high), inclusive; None = no bound. Weight has no "normal".
+    # ponytail: adult ranges for every patient; age-banded ranges (children, neonates) if paediatrics needs them.
+    NORMAL_RANGES = {
+        "bp_systolic": (90, 139),
+        "bp_diastolic": (60, 89),
+        "pulse": (60, 100),
+        "temperature_c": (Decimal("36.0"), Decimal("37.9")),
+        "resp_rate": (12, 20),
+        "spo2": (95, None),
+    }
+
     class Meta:
         abstract = True
+
+    @property
+    def vital_flags(self):
+        """{field: "H" | "L"} for each recorded vital outside its adult reference range."""
+        flags = {}
+        for field, (low, high) in self.NORMAL_RANGES.items():
+            value = getattr(self, field)
+            if value is None:
+                continue
+            if low is not None and value < low:
+                flags[field] = "L"
+            elif high is not None and value > high:
+                flags[field] = "H"
+        return flags
 
 
 class Consultation(Vitals):

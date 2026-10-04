@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -276,6 +277,21 @@ class ConsultationTests(TestCase):
             entry.save()
         with self.assertRaises(ValueError):
             entry.delete()
+
+    def test_abnormal_vitals_flagged(self):
+        normal = Consultation(bp_systolic=139, bp_diastolic=60, pulse=100, temperature_c=Decimal("37.9"), resp_rate=12, spo2=95, weight_kg=150)
+        self.assertEqual(normal.vital_flags, {})  # bounds are inclusive; weight is never flagged
+        self.assertEqual(Consultation().vital_flags, {})  # nothing recorded, nothing flagged
+        sick = Consultation(bp_systolic=85, bp_diastolic=95, pulse=120, temperature_c=Decimal("38.5"), resp_rate=24, spo2=91)
+        self.assertEqual(sick.vital_flags, {"bp_systolic": "L", "bp_diastolic": "H", "pulse": "H", "temperature_c": "H", "resp_rate": "H", "spo2": "L"})
+        v = self.visit()
+        self.client.force_login(self.doc.user)
+        self.write(v, temperature_c="36.8")
+        self.assertNotContains(self.client.get(reverse("consultation", args=[v.pk])), "Outside adult reference range")
+        self.write(v, based_on=Consultation.objects.get().pk, pulse=130, correction_reason="Recounted")
+        page = self.client.get(reverse("consultation", args=[v.pk]))
+        self.assertContains(page, 'pulse 130 <strong class="vflag">H</strong>', html=False)
+        self.assertContains(page, "Outside adult reference range")
 
     def test_roles_and_tenant_scope(self):
         v, other = self.visit(), self.visit(patient=self.p2, schedule=self.s2)
