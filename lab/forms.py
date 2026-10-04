@@ -25,6 +25,21 @@ class ResultForm(forms.ModelForm):
         return data
 
 
+class AmendForm(ResultForm):
+    """A corrected result plus the reason. `amendments` is the count the form was based on, so an
+    amendment made meanwhile by someone else is never silently overridden."""
+
+    reason = forms.CharField(max_length=200)
+    amendments = forms.IntegerField(widget=forms.HiddenInput)
+
+    def clean(self):
+        data = super().clean()
+        item = self.instance
+        if (data.get("result_value"), data.get("result_text", "").strip()) == (item.result_value, item.result_text):
+            raise forms.ValidationError("The result is unchanged.")
+        return data
+
+
 class LabTestForm(forms.ModelForm):
     class Meta:
         model = LabTest

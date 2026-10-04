@@ -167,6 +167,36 @@ class LabOrderTests(TestCase):
         self.assertEqual([e.action for e in AuditEvent.objects.order_by("pk")],
                          ["lab.sample.collected", "lab.sample.received", "lab.result.add", "lab.report.view"])
 
+    def test_amend_reported_result(self):
+        order = LabOrder.objects.create(hospital=self.a, patient=self.patient, visit=self.visit)
+        hb = LabOrderItem.objects.create(order=order, test=self.hb)
+        url = reverse("lab_item_amend", args=[hb.pk])
+        self.client.force_login(self.tech.user)
+        self.assertEqual(self.client.get(url).status_code, 400)  # not reported yet
+        LabOrderItem.objects.filter(pk=hb.pk).update(status="reported", result_value=Decimal("18.2"), unit="g/dL",
+                                                     ref_low=Decimal("13.5"), ref_high=Decimal("17.5"), reported_by=self.tech.user)
+        amend = lambda **data: self.client.post(url, {"result_value": "", "result_text": "", "reason": "", "amendments": 0, **data})
+        self.assertContains(amend(result_value="18.2", reason="x"), "unchanged")
+        self.assertContains(amend(result_value="14.2"), "This field is required")  # reason
+        self.assertRedirects(amend(result_value="14.2", reason="Transcription error"), reverse("lab_report", args=[order.pk]))
+        self.assertEqual(amend(result_value="14.5", reason="stale").status_code, 400)  # form based on 0 amendments
+        hb.refresh_from_db()
+        self.assertEqual((hb.result, hb.flag, hb.reference, hb.reported_by), ("14.2 g/dL", "", "13.5–17.5 g/dL", self.tech.user))
+        amendment = hb.amendments.get()
+        self.assertEqual((amendment.previous, amendment.reason, amendment.amended_by), ("18.2 g/dL", "Transcription error", self.tech.user))
+        self.assertEqual(AuditEvent.objects.filter(action="lab.result.amend", object_id=str(hb.pk)).count(), 1)
+        self.client.force_login(self.doc.user)
+        report = self.client.get(reverse("lab_report", args=[order.pk]))
+        self.assertContains(report, "was 18.2 g/dL (Transcription error)")
+        self.assertNotContains(report, "Amend result")  # doctors read, the lab amends
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.member("btech", self.b, Role.LAB_TECH).user)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        with self.assertRaises(ValueError):
+            amendment.save()
+        with self.assertRaises(ValueError):
+            amendment.delete()
+
     def test_cancel_roles_tenant_scope_and_freeze(self):
         order = LabOrder.objects.create(hospital=self.a, patient=self.patient, admission=self.stay)
         hb, ua = (LabOrderItem.objects.create(order=order, test=t) for t in (self.hb, self.ua))

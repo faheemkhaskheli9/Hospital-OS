@@ -28,6 +28,8 @@
         <td>{% if i.status == "reported" %}{{ i.reference }}{% endif %}</td>
         <td>
           {% if i.status == "reported" %}Reported {{ i.reported_at|date:"d M Y H:i" }} by {{ i.reported_by|default:"—" }}
+            {% for a in i.amendments.all %}<br><strong>Amended</strong> {{ a.amended_at|date:"d M Y H:i" }} by {{ a.amended_by|default:"—" }}: was {{ a.previous|default:"—" }} ({{ a.reason }}){% endfor %}
+            {% if can_amend %}<br><a class="no-print" href="{% url 'lab_item_amend' i.pk %}">Amend result</a>{% endif %}
           {% elif i.status == "cancelled" %}Cancelled: {{ i.cancel_reason }}
           {% else %}{{ i.get_status_display }}{% if can_cancel %}
             <form class="no-print" method="post" action="{% url 'lab_item_cancel' i.pk %}">{% csrf_token %}

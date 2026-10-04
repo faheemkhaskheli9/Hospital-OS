@@ -157,3 +157,33 @@ class LabOrderItem(models.Model):
         if self.ref_high is not None and self.result_value > self.ref_high:
             return "H"
         return ""
+
+
+class LabResultAmendment(models.Model):
+    """A correction of a reported result. The item always holds the current result; each amendment
+    keeps the result it replaced, with who changed it, when and why, so nothing issued is lost.
+    Append-only: never edited or deleted."""
+
+    item = models.ForeignKey(LabOrderItem, on_delete=models.PROTECT, related_name="amendments")
+    previous_value = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    previous_text = models.CharField(max_length=200, blank=True)
+    reason = models.CharField(max_length=200)
+    amended_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    amended_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["pk"]
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError("Result amendments cannot be edited.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Result amendments cannot be deleted.")
+
+    @property
+    def previous(self):
+        """The replaced result, formatted like `LabOrderItem.result`."""
+        item = self.item
+        return LabOrderItem(result_value=self.previous_value, result_text=self.previous_text, unit=item.unit).result

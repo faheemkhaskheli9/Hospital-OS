@@ -12,8 +12,8 @@ from hospitals.permissions import has_perm, require_perm
 from ipd.models import Admission
 from opd.models import Visit
 
-from .forms import LabOrderForm, LabTestForm, ResultForm
-from .models import LabOrder, LabOrderItem, LabTest
+from .forms import AmendForm, LabOrderForm, LabTestForm, ResultForm
+from .models import LabOrder, LabOrderItem, LabResultAmendment, LabTest
 
 Status = LabOrderItem.Status
 
@@ -151,6 +151,28 @@ def item_result(request, pk):
     return render(request, "lab/result.html", {"form": form, "item": item})
 
 
+@require_perm("lab.work")
+@require_http_methods(["GET", "POST"])
+def item_amend(request, pk):
+    """Correct a reported result. The item shows the new result; a `LabResultAmendment` keeps the old
+    one and the reason. The copied unit and range stay as they were reported."""
+    item = get_object_or_404(LabOrderItem.objects.select_related("order__patient", "test"), pk=pk, order__hospital=request.hospital)
+    if item.status != Status.REPORTED:
+        return HttpResponseBadRequest("Only a reported result can be amended.")
+    previous = (item.result_value, item.result_text)
+    form = AmendForm(request.POST or None, instance=item, initial={"amendments": item.amendments.count()})
+    if form.is_bound and form.is_valid():
+        with transaction.atomic():
+            if _locked_item(request, pk).amendments.count() != form.cleaned_data["amendments"]:
+                return HttpResponseBadRequest("This result was amended meanwhile; reload and check it first.")
+            LabResultAmendment.objects.create(item=item, previous_value=previous[0], previous_text=previous[1],
+                                              reason=form.cleaned_data["reason"], amended_by=request.user)
+            form.save(commit=False).save(update_fields=["result_value", "result_text"])
+            AuditEvent.record(request, "lab.result.amend", item)
+        return redirect("lab_report", item.order_id)
+    return render(request, "lab/result.html", {"form": form, "item": item, "amend": True})
+
+
 @require_perm("lab.cancel")
 @require_POST
 def item_cancel(request, pk):
@@ -178,6 +200,7 @@ def report(request, pk):
     AuditEvent.record(request, "lab.report.view", lab_order)
     return render(request, "lab/report.html", {
         "o": lab_order,
-        "items": lab_order.items.select_related("test", "reported_by", "cancelled_by"),
+        "items": lab_order.items.select_related("test", "reported_by", "cancelled_by").prefetch_related("amendments__amended_by"),
         "can_cancel": has_perm(request.membership, "lab.cancel"),
+        "can_amend": has_perm(request.membership, "lab.work"),
     })

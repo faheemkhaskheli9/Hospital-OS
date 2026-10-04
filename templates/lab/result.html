@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Result · {{ item.test.code }}{% endblock %}
+{% block title %}{% if amend %}Amend{% else %}Result{% endif %} · {{ item.test.code }}{% endblock %}
 {% block content %}
-<h1>Result · {{ item.test }}</h1>
-<p>{{ item.order.patient.mrn }} {{ item.order.patient.full_name }} · reference {{ item.test.reference|default:"—" }}{% if item.order.clinical_note %} · note: {{ item.order.clinical_note }}{% endif %}</p>
+<h1>{% if amend %}Amend result{% else %}Result{% endif %} · {{ item.test }}</h1>
+<p>{{ item.order.patient.mrn }} {{ item.order.patient.full_name }} · reference {% if amend %}{{ item.reference|default:"—" }}{% else %}{{ item.test.reference|default:"—" }}{% endif %}{% if item.order.clinical_note %} · note: {{ item.order.clinical_note }}{% endif %}</p>
 <form method="post">{% csrf_token %}
   {{ form.as_p }}
-  <button>Report</button>
+  <button>{% if amend %}Amend{% else %}Report{% endif %}</button>
 </form>
-<p><a href="{% url 'lab_worklist' %}">Back to worklist</a></p>
+<p>{% if amend %}<a href="{% url 'lab_report' item.order_id %}">Back to report</a>{% else %}<a href="{% url 'lab_worklist' %}">Back to worklist</a>{% endif %}</p>
 {% endblock %}
