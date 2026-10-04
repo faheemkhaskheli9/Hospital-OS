@@ -1,4 +1,8 @@
+import re
+from io import StringIO
+
 from django.contrib.auth import get_user_model
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.urls import reverse
 
@@ -65,3 +69,33 @@ class StaffManagementTests(TestCase):
         own.refresh_from_db()
         self.b_staff.refresh_from_db()
         self.assertEqual((own.role, self.b_staff.role), (Role.ADMIN, Role.NURSE))
+
+
+class OnboardHospitalTests(TestCase):
+    def onboard(self, *args):
+        out = StringIO()
+        call_command("onboard_hospital", *args, stdout=out)
+        return out.getvalue()
+
+    def test_creates_hospital_admin_and_audit_then_admin_can_work(self):
+        output = self.onboard("City General", "cgh", "cityadmin")
+        hospital = Hospital.objects.get(mrn_prefix="CGH")
+        membership = Membership.objects.get(hospital=hospital)
+        self.assertEqual((membership.user.username, membership.role, hospital.currency), ("cityadmin", Role.ADMIN, "PKR"))
+        password = re.search(r"shown once\): (\S+)", output).group(1)
+        self.assertTrue(membership.user.check_password(password))
+        self.assertTrue(AuditEvent.objects.filter(hospital=hospital, action="hospital.onboard", actor=None).exists())
+        self.assertTrue(self.client.login(username="cityadmin", password=password))
+        self.assertEqual(self.client.get(reverse("staff_list")).status_code, 200)
+
+    def test_existing_user_keeps_password_and_bad_input_creates_nothing(self):
+        self.onboard("City General", "CGH", "cityadmin")
+        output = self.onboard("Second Site", "SS", "cityadmin", "--currency", "usd")
+        self.assertIn("password unchanged", output)
+        self.assertEqual(Membership.objects.filter(user__username="cityadmin", role=Role.ADMIN).count(), 2)
+        self.assertEqual(Hospital.objects.get(mrn_prefix="SS").currency, "USD")
+        for args in [("Dup", "CGH", "x"), ("Bad", "A-1", "x"), ("Bad", "OK", "no spaces")]:
+            with self.assertRaises(CommandError):
+                self.onboard(*args)
+        self.assertEqual(Hospital.objects.count(), 2)
+        self.assertFalse(User.objects.filter(username="x").exists())

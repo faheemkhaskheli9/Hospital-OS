@@ -61,11 +61,11 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements.txt   # .venv/bin/python on Linux/macOS
 .venv/Scripts/python manage.py migrate
-.venv/Scripts/python manage.py createsuperuser
+.venv/Scripts/python manage.py onboard_hospital "Demo Hospital" DEMO admin   # prints admin's password
 .venv/Scripts/python manage.py runserver
 ```
-In `/admin/`, create a Hospital and a Membership linking your user to it, then
-open `/`.
+Sign in as `admin` and open `/`. Onboarding, backups and restore:
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Test
 ```bash
