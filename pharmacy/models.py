@@ -98,6 +98,8 @@ class StockMovement(models.Model):
     kind = models.CharField(max_length=10, choices=Kind.choices)
     quantity = models.IntegerField()
     reason = models.CharField(max_length=200, blank=True, help_text="Supplier/invoice for a receipt; why, for an adjustment.")
+    # set on dispensed movements only: the prescription line the stock went out against
+    prescription_item = models.ForeignKey("opd.PrescriptionItem", on_delete=models.PROTECT, null=True, blank=True, related_name="dispensings")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -107,6 +109,8 @@ class StockMovement(models.Model):
             models.CheckConstraint(condition=~Q(quantity=0), name="stock_movement_not_zero"),
             models.CheckConstraint(condition=~Q(kind="received") | Q(quantity__gt=0), name="stock_received_is_positive"),
             models.CheckConstraint(condition=~Q(kind="dispensed") | Q(quantity__lt=0), name="stock_dispensed_is_negative"),
+            models.CheckConstraint(condition=Q(kind="dispensed", prescription_item__isnull=False) | (~Q(kind="dispensed") & Q(prescription_item__isnull=True)),
+                                   name="stock_dispensed_has_prescription_item"),
         ]
 
     def save(self, *args, **kwargs):

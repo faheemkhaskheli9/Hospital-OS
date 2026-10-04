@@ -7,6 +7,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from hospitals.models import AuditEvent, Hospital, Membership
+from opd.models import Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
+from patients.models import Patient
 
 from .models import Batch, Medicine, StockMovement
 
@@ -108,6 +110,79 @@ class PharmacyStockTests(TestCase):
                 obj.save()
             with self.assertRaises(ValueError):
                 obj.delete()
-        for kind, qty in (("received", -1), ("dispensed", 3), ("adjusted", 0)):
+        for kind, qty in (("received", -1), ("dispensed", 3), ("adjusted", 0), ("dispensed", -1)):  # last: no prescription line
             with self.assertRaises(IntegrityError), transaction.atomic():
                 StockMovement.objects.create(hospital=self.a, batch=batch, kind=kind, quantity=qty)
+
+
+class DispensingTests(TestCase):
+    setUp = PharmacyStockTests.setUp
+    member = PharmacyStockTests.member
+
+    def rx(self, hospital=None):
+        hospital = hospital or self.a
+        doc = self.member(f"dr{Prescription.objects.count()}", hospital, Role.DOCTOR)
+        dept = Department.objects.create(hospital=hospital, name=f"Med{Prescription.objects.count()}")
+        sitting = DoctorSchedule.objects.create(hospital=hospital, doctor=doc, department=dept, weekday=self.today.weekday(),
+                                                start_time="09:00", end_time="12:00")
+        patient = Patient.objects.create(hospital=hospital, mrn=f"{hospital.mrn_prefix}-{Patient.objects.count() + 1}", full_name="Pat", sex="F")
+        visit = Visit.objects.create(hospital=hospital, patient=patient, schedule=sitting, date=self.today, token=1, kind="walk_in")
+        rx = Prescription.objects.create(hospital=hospital, visit=visit, written_by=doc.user)
+        PrescriptionItem.objects.create(prescription=rx, medicine="Paracetamol 500", dose="1 tab", frequency="TDS", duration_days=5)
+        return rx
+
+    def stock(self, batch_no, days, qty):
+        batch = Batch.objects.create(hospital=self.a, medicine=self.pcm, batch_no=batch_no, expiry=self.today + timedelta(days=days))
+        StockMovement.objects.create(hospital=self.a, batch=batch, kind="received", quantity=qty)
+        return batch
+
+    def dispense(self, rx, qty, medicine=None, item=None):
+        return self.client.post(reverse("pharmacy_dispense", args=[rx.pk]), {
+            "item": (item or rx.items.get()).pk, "medicine": (medicine or self.pcm).pk, "quantity": qty})
+
+    def test_first_expiry_first_and_never_short(self):
+        expired = self.stock("OLD", -1, 50)
+        late, soon = self.stock("LATE", 300, 20), self.stock("SOON", 30, 10)
+        rx = self.rx()
+        self.client.force_login(self.pharmacist)
+        page = self.client.get(reverse("pharmacy_dispense_queue"))
+        self.assertContains(page, f"#{rx.pk}")
+        self.assertContains(page, "0 of 1")
+        self.assertContains(self.dispense(rx, 31), "Only 30 usable", status_code=400)  # the expired batch never counts
+        self.assertRedirects(self.dispense(rx, 15), reverse("pharmacy_dispense", args=[rx.pk]))
+        self.assertEqual((soon.balance(), late.balance(), expired.balance()), (0, 15, 50))
+        self.assertEqual(AuditEvent.objects.filter(action="pharmacy.stock.dispense").count(), 2)  # one movement per batch
+        self.assertEqual(set(StockMovement.objects.filter(kind="dispensed").values_list("prescription_item", flat=True)), {rx.items.get().pk})
+        page = self.client.get(reverse("pharmacy_dispense", args=[rx.pk]))
+        self.assertEqual(page.context["items"][0].dispensed, 15)
+        self.assertTrue(AuditEvent.objects.filter(action="pharmacy.prescription.view", object_id=str(rx.pk)).exists())
+        self.assertContains(self.client.get(reverse("pharmacy_dispense_queue")), "1 of 1")
+
+    def test_rejected_requests(self):
+        self.stock("B1", 300, 20)
+        rx, other = self.rx(), self.rx()
+        self.client.force_login(self.pharmacist)
+        self.assertEqual(self.dispense(rx, 0).status_code, 400)
+        self.assertEqual(self.dispense(rx, 1, medicine=self.b_med).status_code, 400)  # another hospital's medicine
+        self.assertEqual(self.dispense(rx, 1, item=other.items.get()).status_code, 400)  # line of another prescription
+        self.pcm.is_active = False
+        self.pcm.save(update_fields=["is_active"])
+        self.assertEqual(self.dispense(rx, 1).status_code, 400)
+        self.pcm.is_active = True
+        self.pcm.save(update_fields=["is_active"])
+        rx.cancelled_at, rx.cancel_reason = timezone.now(), "Wrong dose"
+        rx.save(update_fields=["cancelled_at", "cancel_reason"])
+        self.assertEqual(self.dispense(rx, 1).status_code, 400)
+        self.assertNotContains(self.client.get(reverse("pharmacy_dispense_queue")), f"#{rx.pk}<")
+        self.assertFalse(StockMovement.objects.filter(kind="dispensed").exists())
+
+    def test_roles_and_tenant_scope(self):
+        rx, b_rx = self.rx(), self.rx(self.b)
+        for role in (Role.ADMIN, Role.DOCTOR, Role.NURSE, Role.RECEPTIONIST):
+            self.client.force_login(self.member(f"u-{role}", self.a, role).user)
+            self.assertEqual(self.client.get(reverse("pharmacy_dispense_queue")).status_code, 403)
+            self.assertEqual(self.client.get(reverse("pharmacy_dispense", args=[rx.pk])).status_code, 403)
+        self.client.force_login(self.pharmacist)
+        self.assertEqual(self.client.get(reverse("pharmacy_dispense", args=[b_rx.pk])).status_code, 404)
+        self.assertNotContains(self.client.get(reverse("pharmacy_dispense_queue")), f"#{b_rx.pk}<")
+        self.assertContains(self.client.get(reverse("pharmacy_dispense_queue"), {"rx": rx.pk}), f"#{rx.pk}<")

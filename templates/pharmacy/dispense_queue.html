@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Dispense{% endblock %}
+{% block content %}
+<h1>Prescriptions to dispense</h1>
+<form method="get">
+  <input name="rx" value="{{ rx }}" placeholder="Rx number" size="10">
+  <button type="submit">Find</button>{% if rx %} <a href="{% url 'pharmacy_dispense_queue' %}">Last 7 days</a>{% endif %}
+</form>
+<table>
+  <tr><th>Rx</th><th>Written</th><th>Patient</th><th>Doctor</th><th>Lines dispensed</th></tr>
+  {% for p in rows %}
+    <tr>
+      <td><a href="{% url 'pharmacy_dispense' p.pk %}">#{{ p.pk }}</a></td>
+      <td>{{ p.written_at|date:"d M Y H:i" }}</td>
+      <td>{{ p.visit.patient.mrn }} · {{ p.visit.patient.full_name }}</td>
+      <td>{{ p.written_by }}</td>
+      <td>{{ p.filled }} of {{ p.lines }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5">No active prescriptions{% if rx %} with that number{% else %} in the last 7 days{% endif %}.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

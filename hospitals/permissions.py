@@ -16,7 +16,7 @@ ROLE_PERMISSIONS = {
     Role.NURSE: {"patient.view", "opd.queue", "consultation.view", "ipd.board", "ipd.bed_status", "ipd.transfer",
                  "ipd.chart", "lab.collect", "lab.report"},
     Role.LAB_TECH: {"patient.view", "lab.collect", "lab.work", "lab.cancel", "lab.report"},
-    Role.PHARMACIST: {"patient.view", "pharmacy.catalogue", "pharmacy.stock"},
+    Role.PHARMACIST: {"patient.view", "pharmacy.catalogue", "pharmacy.stock", "pharmacy.dispense"},
     Role.BILLING: {"patient.view"},
 }
 

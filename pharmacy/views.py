@@ -1,16 +1,18 @@
 from datetime import timedelta
 
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import Coalesce
+from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
+from opd.models import Prescription
 
-from .forms import AdjustForm, MedicineForm, ReceiveForm
+from .forms import AdjustForm, DispenseForm, MedicineForm, ReceiveForm
 from .models import NEAR_EXPIRY_DAYS, Batch, Medicine, StockMovement
 
 Kind = StockMovement.Kind
@@ -115,3 +117,65 @@ def adjust(request, pk):
                 AuditEvent.record(request, "pharmacy.stock.adjust", movement)
                 return redirect("pharmacy_medicine", batch.medicine_id)
     return _render_medicine(request, batch.medicine, adjust_form=form, adjust_batch=batch, status=400)
+
+
+@require_perm("pharmacy.dispense")
+@require_GET
+def dispense_queue(request):
+    """Active prescriptions to fill: the last 7 days', or one looked up by Rx number."""
+    rx = request.GET.get("rx", "").strip().lstrip("#")
+    rows = Prescription.objects.filter(hospital=request.hospital, cancelled_at__isnull=True)
+    if rx:
+        rows = rows.filter(pk=int(rx) if rx.isdigit() else 0)
+    else:
+        rows = rows.filter(written_at__gte=timezone.now() - timedelta(days=7))
+    rows = rows.select_related("visit__patient", "written_by").annotate(
+        lines=Count("items", distinct=True),
+        filled=Count("items", filter=Q(items__dispensings__isnull=False), distinct=True),
+    ).order_by("-written_at")
+    return render(request, "pharmacy/dispense_queue.html", {"rows": rows, "rx": rx})
+
+
+def _render_dispense(request, rx, form=None, form_item=None, status=200):
+    return render(request, "pharmacy/dispense.html", {
+        "p": rx,
+        "items": rx.items.annotate(dispensed=Coalesce(Sum("dispensings__quantity"), 0) * -1),
+        "movements": StockMovement.objects.filter(prescription_item__prescription=rx).select_related("batch__medicine", "created_by")
+                                          .annotate(units=F("quantity") * -1),
+        "form": form, "form_item": form_item,
+        "medicines": Medicine.objects.filter(hospital=request.hospital, is_active=True),
+    }, status=status)
+
+
+@require_perm("pharmacy.dispense")
+@require_http_methods(["GET", "POST"])
+def dispense(request, pk):
+    """Hand over stock for one prescription line, taken from the earliest-expiring usable batches."""
+    rx = get_object_or_404(Prescription.objects.select_related("visit__patient", "visit__schedule__doctor__user", "written_by"),
+                           pk=pk, hospital=request.hospital)
+    if request.method == "GET":
+        AuditEvent.record(request, "pharmacy.prescription.view", rx)
+        return _render_dispense(request, rx)
+    form = DispenseForm(request.POST, prescription=rx)
+    if not form.is_valid():
+        return _render_dispense(request, rx, form, str(form.data.get("item")), status=400)
+    item, medicine, quantity = (form.cleaned_data[k] for k in ("item", "medicine", "quantity"))
+    with transaction.atomic():
+        # lock the prescription (vs. cancellation) and the medicine's usable batches (vs. other movements)
+        if Prescription.objects.select_for_update().get(pk=rx.pk).cancelled_at:
+            return HttpResponseBadRequest("This prescription was cancelled; do not dispense.")
+        batches = list(Batch.objects.select_for_update().filter(medicine=medicine, expiry__gte=timezone.localdate()).order_by("expiry", "pk"))
+        on_hand = dict(Batch.with_balance().filter(pk__in=[b.pk for b in batches]).values_list("pk", "on_hand"))
+        if sum(on_hand.values()) < quantity:
+            form.add_error("quantity", f"Only {sum(on_hand.values())} usable in stock.")
+        else:
+            remaining = quantity
+            for batch in batches:
+                take = min(on_hand[batch.pk], remaining)
+                if take > 0:
+                    movement = StockMovement.objects.create(hospital=request.hospital, batch=batch, kind=Kind.DISPENSED, quantity=-take,
+                                                            prescription_item=item, reason=f"Rx #{rx.pk}", created_by=request.user)
+                    AuditEvent.record(request, "pharmacy.stock.dispense", movement)
+                    remaining -= take
+            return redirect("pharmacy_dispense", rx.pk)
+    return _render_dispense(request, rx, form, str(item.pk), status=400)

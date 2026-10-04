@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Dispense Rx #{{ p.pk }}{% endblock %}
+{% block content %}
+<h1>Dispense Rx #{{ p.pk }}</h1>
+<p><a href="{% url 'pharmacy_dispense_queue' %}">All prescriptions</a></p>
+<p><strong>{{ p.visit.patient.full_name }}</strong> · MRN {{ p.visit.patient.mrn }} · written {{ p.written_at|date:"d M Y H:i" }} by {{ p.written_by }}</p>
+{% if p.cancelled_at %}<p style="color:#b00020"><strong>CANCELLED {{ p.cancelled_at }} — {{ p.cancel_reason }}. Do not dispense.</strong></p>{% endif %}
+
+<table>
+  <tr><th>Prescribed</th><th>Dose</th><th>Frequency</th><th>Days</th><th>Dispensed</th><th></th></tr>
+  {% for i in items %}
+    <tr>
+      <td>{{ i.medicine }}{% if i.instructions %}<br><small>{{ i.instructions }}</small>{% endif %}</td>
+      <td>{{ i.dose }}</td><td>{{ i.get_frequency_display }}</td><td>{{ i.duration_days }}</td>
+      <td>{{ i.dispensed }}</td>
+      <td>
+        {% if not p.cancelled_at %}
+          <form method="post">
+            {% csrf_token %}
+            {% if form_item == i.pk|stringformat:"s" %}{{ form.non_field_errors }}{{ form.medicine.errors }}{{ form.quantity.errors }}{% endif %}
+            <input type="hidden" name="item" value="{{ i.pk }}">
+            <select name="medicine" required>
+              <option value="">— catalogue item —</option>
+              {% for m in medicines %}<option value="{{ m.pk }}">{{ m }}</option>{% endfor %}
+            </select>
+            <input name="quantity" type="number" min="1" required placeholder="Qty" style="width:5em">
+            <button type="submit">Dispense</button>
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+</table>
+
+<h2>Handed over</h2>
+<table>
+  <tr><th>When</th><th>Medicine</th><th>Batch</th><th>Expiry</th><th>Qty</th><th>By</th></tr>
+  {% for mv in movements %}
+    <tr><td>{{ mv.created_at|date:"d M Y H:i" }}</td><td>{{ mv.batch.medicine }}</td><td>{{ mv.batch.batch_no }}</td>
+        <td>{{ mv.batch.expiry|date:"d M Y" }}</td><td>{{ mv.units }}</td><td>{{ mv.created_by }}</td></tr>
+  {% empty %}
+    <tr><td colspan="6">Nothing dispensed yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

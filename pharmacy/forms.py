@@ -49,6 +49,17 @@ class ReceiveForm(forms.Form):
         return data
 
 
+class DispenseForm(forms.Form):
+    item = forms.ModelChoiceField(queryset=None, widget=forms.HiddenInput)
+    medicine = forms.ModelChoiceField(queryset=None, help_text="Catalogue item matching the prescribed medicine.")
+    quantity = forms.IntegerField(min_value=1, help_text="Units to hand over.")
+
+    def __init__(self, *args, prescription, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["item"].queryset = prescription.items.all()
+        self.fields["medicine"].queryset = Medicine.objects.filter(hospital=prescription.hospital, is_active=True)
+
+
 class AdjustForm(forms.Form):
     quantity = forms.IntegerField(help_text="Negative to remove (damaged, expired, count short); positive to add (count over).")
     reason = forms.CharField(max_length=200)

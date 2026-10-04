@@ -37,7 +37,10 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   (`/pharmacy/medicines/`); pharmacists receive stock into batches with an
   expiry date and adjust it with a reason. Stock on hand is the sum of an
   append-only ledger, never below zero, with usable, expiring-soon and expired
-  quantities and a low-stock flag per medicine.
+  quantities and a low-stock flag per medicine. Pharmacists dispense OPD
+  prescriptions from `/pharmacy/dispense/`: each line is matched to a
+  catalogue medicine and stock is taken from the earliest-expiring usable
+  batches.
 
 ## Run locally
 ```bash
