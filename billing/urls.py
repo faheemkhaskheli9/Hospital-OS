@@ -7,6 +7,7 @@ urlpatterns = [
     path("patients/<int:patient_pk>/charges/", views.patient_charges, name="patient_charges"),
     path("invoices/<int:pk>/", views.invoice_detail, name="billing_invoice"),
     path("cash/", views.cash_report, name="billing_cash_report"),
+    path("reports/", views.reports, name="billing_reports"),
     # kind = visit | admission; kept last so it never shadows the fixed paths above
     path("<str:kind>/<int:pk>/", views.account, name="billing_account"),
     path("<str:kind>/<int:pk>/pay/", views.payment_add, name="billing_payment_add"),

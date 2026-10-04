@@ -51,6 +51,10 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   refunds of any credit once the bill is final) and issue numbered, printable
   invoices. An open admission shows a running bill with bed nights to date.
   Admins and billing officers read the daily cash report at `/billing/cash/`.
+- Reports: `/billing/reports/` shows, per day over a date range, the inpatient
+  census (admissions, discharges, deaths, patients in a bed at midnight) with
+  occupancy and average length of stay, OPD visits per department, and revenue
+  by source next to the money collected.
 
 ## Run locally
 ```bash

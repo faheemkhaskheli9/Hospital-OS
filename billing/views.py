@@ -11,7 +11,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from hospitals.models import AuditEvent, Hospital
 from hospitals.permissions import has_perm, require_perm
-from ipd.models import Admission, Ward
+from ipd.models import Admission, Bed, Ward
 from lab.models import LabTest
 from opd.models import Department, Visit
 from patients.models import Patient
@@ -178,6 +178,74 @@ def cash_report(request):
     return render(request, "billing/cash_report.html", {
         "day": day, "payments": payments, "by_method": sorted(by_method.items()), "by_staff": sorted(by_staff.items()),
         "net": sum((p.signed for p in payments), Decimal(0)),
+    })
+
+
+REPORT_MAX_DAYS = 92
+
+
+@require_perm("billing.report")
+def reports(request):
+    """Census and revenue per day over a date range (local time, default the last 7 days).
+    Census = patients in a bed at the midnight that ends the day (the same census bed nights are
+    billed by); for today it is the patients in a bed now. Revenue = charges posted that day and not
+    cancelled since, by source; collections = payments net of refunds."""
+    today = timezone.localdate()
+    try:
+        last = date.fromisoformat(request.GET["to"]) if request.GET.get("to") else today
+        first = date.fromisoformat(request.GET["from"]) if request.GET.get("from") else last - timedelta(days=6)
+    except ValueError:
+        return HttpResponseBadRequest("Invalid date.")
+    if not first <= last or (last - first).days >= REPORT_MAX_DAYS:
+        return HttpResponseBadRequest(f"'From' must be on or before 'to', at most {REPORT_MAX_DAYS} days apart.")
+    midnight = lambda d: timezone.make_aware(datetime.combine(d, time.min))
+    start, end = midnight(first), midnight(last + timedelta(days=1))
+    hospital = request.hospital
+
+    days = {}
+    for i in range((last - first).days + 1):
+        d = first + timedelta(days=i)
+        days[d] = {"day": d, "admitted": 0, "discharged": 0, "died": 0, "census": 0, "visits": 0,
+                   "revenue": {s: Decimal(0) for s in Charge.Source.values}, "collected": Decimal(0)}
+    stays = Admission.objects.filter(hospital=hospital, admitted_at__lt=end).exclude(discharged_at__lt=start).values_list(
+        "admitted_at", "discharged_at", "outcome")
+    lengths = []
+    for admitted_at, discharged_at, outcome in stays:
+        if (row := days.get(timezone.localdate(admitted_at))):
+            row["admitted"] += 1
+        if discharged_at and (row := days.get(timezone.localdate(discharged_at))):
+            row["discharged"] += 1
+            row["died"] += outcome == Admission.Outcome.DIED
+            lengths.append(max(1, (timezone.localdate(discharged_at) - timezone.localdate(admitted_at)).days))
+        for d, row in days.items():
+            if admitted_at < midnight(d + timedelta(days=1)) and not (discharged_at and discharged_at < midnight(d + timedelta(days=1))):
+                row["census"] += 1
+    by_department = {}
+    for day, department in (Visit.objects.filter(hospital=hospital, date__range=(first, last)).exclude(status=Visit.Status.CANCELLED)
+                            .values_list("date", "schedule__department__name")):
+        days[day]["visits"] += 1
+        by_department[department] = by_department.get(department, 0) + 1
+    for c in Charge.objects.filter(hospital=hospital, created_at__gte=start, created_at__lt=end, cancelled_at__isnull=True):
+        days[timezone.localdate(c.created_at)]["revenue"][c.source] += c.amount
+    for p in Payment.objects.filter(hospital=hospital, received_at__gte=start, received_at__lt=end):
+        days[timezone.localdate(p.received_at)]["collected"] += p.signed
+
+    rows = list(days.values())
+    for row in rows:
+        row["revenue_cells"] = list(row["revenue"].values())
+        row["revenue_total"] = sum(row["revenue_cells"])
+    # ponytail: occupancy uses today's in-service bed count for every day; keep bed history if beds change often
+    beds = Bed.objects.filter(hospital=hospital).exclude(status=Bed.Status.OUT_OF_SERVICE).count()
+    patient_days = sum(r["census"] for r in rows)
+    AuditEvent.record(request, "billing.reports.view", hospital)
+    return render(request, "billing/reports.html", {
+        "first": first, "last": last, "rows": rows, "sources": Charge.Source.labels, "beds": beds,
+        "totals": {k: sum(r[k] for r in rows) for k in ("admitted", "discharged", "died", "visits", "revenue_total", "collected")},
+        "revenue_by_source": [sum(cells) for cells in zip(*(r["revenue_cells"] for r in rows))],
+        "patient_days": patient_days,
+        "occupancy": round(100 * patient_days / (beds * len(rows))) if beds else None,
+        "alos": round(sum(lengths) / len(lengths), 1) if lengths else None,
+        "by_department": sorted(by_department.items()),
     })
 
 

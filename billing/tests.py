@@ -251,3 +251,48 @@ class BillingTests(TestCase):
             payment.delete()
         with self.assertRaises(IntegrityError), transaction.atomic():
             Payment.objects.create(hospital=self.a, patient=self.patient, visit=visit, kind="payment", method="cash", amount=0)
+
+    def test_census_and_revenue_report(self):
+        at = lambda days_ago, hour: timezone.make_aware(datetime.combine(self.today - timedelta(days=days_ago), time(hour)))
+        admit = lambda bed, admitted, **discharge: Admission.objects.filter(pk=Admission.objects.create(  # one open stay per patient
+            hospital=bed.hospital, patient=Patient.objects.create(hospital=self.a, mrn=f"A-{admitted:%d%H}", full_name="P", sex="M"), bed=bed, doctor=self.doc, reason="x").pk).update(admitted_at=admitted, **discharge)
+        admit(self.icu_bed, at(2, 9), discharged_at=at(2, 20), outcome="died")  # crosses no midnight: never in the census
+        admit(self.bed, at(3, 10))
+        admit(self.icu_bed, at(1, 12))
+        b_bed = Bed.objects.create(hospital=self.b, label="X", room=Room.objects.create(hospital=self.b, name="R", ward=Ward.objects.create(
+            hospital=self.b, name="W")))
+        Admission.objects.create(hospital=self.b, patient=Patient.objects.create(hospital=self.b, mrn="B-1", full_name="O", sex="M"),
+                                 bed=b_bed, doctor=self.member("bdoc", self.b, Role.DOCTOR), reason="x")
+        self.client.force_login(self.doc.user)  # 3 nights in General posted today
+        self.client.post(reverse("admission_discharge", args=[Admission.objects.get(bed=self.bed).pk]),
+                         {"outcome": "recovered", "final_diagnosis": "x"})
+        visit = self.book()
+        self.pay("visit", visit.pk, kind="payment", amount="1000")
+
+        url = reverse("billing_reports")
+        self.client.force_login(self.admin.user)
+        page = self.client.get(url, {"from": (self.today - timedelta(days=3)).isoformat()})
+        rows = page.context["rows"]
+        self.assertEqual([(r["admitted"], r["discharged"], r["died"], r["census"]) for r in rows],
+                         [(1, 0, 0, 1), (1, 1, 1, 1), (1, 0, 0, 2), (0, 1, 0, 1)])
+        self.assertEqual((page.context["patient_days"], page.context["beds"], page.context["occupancy"], page.context["alos"]), (5, 2, 62, 2.0))
+        self.assertEqual([r["visits"] for r in rows], [0, 0, 0, 1])
+        self.assertEqual(page.context["by_department"], [("Medicine", 1)])
+        self.assertEqual(rows[-1]["revenue"], {"consultation": Decimal("1500"), "bed": Decimal("6000"), "lab": 0, "pharmacy": 0})
+        self.assertEqual((page.context["totals"]["revenue_total"], page.context["totals"]["collected"]), (Decimal("7500"), Decimal("1000")))
+        self.assertEqual(len(self.client.get(url).context["rows"]), 7)  # default: the last 7 days
+        self.assertTrue(AuditEvent.objects.filter(action="billing.reports.view").exists())
+
+        Visit.objects.filter(pk=visit.pk).update(status=Visit.Status.CANCELLED)  # cancelled visits and charges drop out
+        visit.charges.update(cancelled_at=timezone.now(), cancel_reason="x")
+        page = self.client.get(url)
+        self.assertEqual((page.context["totals"]["visits"], page.context["totals"]["revenue_total"]), (0, Decimal("6000")))
+
+        for bad in ({"from": "x"}, {"from": self.today.isoformat(), "to": (self.today - timedelta(days=1)).isoformat()},
+                    {"from": (self.today - timedelta(days=92)).isoformat()}):
+            self.assertEqual(self.client.get(url, bad).status_code, 400)
+        for role in (Role.RECEPTIONIST, Role.DOCTOR, Role.NURSE):
+            self.client.force_login(self.member(f"rep-{role}", self.a, role).user)
+            self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.member("rep-billing", self.a, Role.BILLING).user)
+        self.assertEqual(self.client.get(url).status_code, 200)

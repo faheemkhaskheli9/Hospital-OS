@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Reports · {{ first }} – {{ last }}{% endblock %}
+{% block content %}
+<h1>Census and revenue <small>{{ first|date:"d M Y" }} – {{ last|date:"d M Y" }}</small></h1>
+<form method="get">
+  <label>From <input type="date" name="from" value="{{ first|date:'Y-m-d' }}"></label>
+  <label>To <input type="date" name="to" value="{{ last|date:'Y-m-d' }}"></label>
+  <button>Show</button>
+</form>
+
+<h2>Inpatient census</h2>
+<p>Census = patients in a bed at the midnight that ends the day (today: in a bed now). {{ beds }} bed{{ beds|pluralize }} in service.</p>
+<table>
+  <tr><th>Day</th><th>Admitted</th><th>Discharged</th><th>Died</th><th>Census</th></tr>
+  {% for r in rows %}
+    <tr><td>{{ r.day|date:"D d M" }}</td><td>{{ r.admitted }}</td><td>{{ r.discharged }}</td><td>{{ r.died }}</td><td>{{ r.census }}</td></tr>
+  {% endfor %}
+  <tr><th>Total</th><th>{{ totals.admitted }}</th><th>{{ totals.discharged }}</th><th>{{ totals.died }}</th><th>{{ patient_days }} patient days</th></tr>
+</table>
+<p>Bed occupancy: {% if occupancy is None %}— (no beds){% else %}{{ occupancy }}%{% endif %} ·
+  Average length of stay (discharges in range): {% if alos is None %}—{% else %}{{ alos }} nights{% endif %}</p>
+
+<h2>OPD visits</h2>
+<table>
+  <tr><th>Day</th><th>Visits</th></tr>
+  {% for r in rows %}<tr><td>{{ r.day|date:"D d M" }}</td><td>{{ r.visits }}</td></tr>{% endfor %}
+  <tr><th>Total</th><th>{{ totals.visits }}</th></tr>
+</table>
+<table>
+  <tr><th>Department</th><th>Visits</th></tr>
+  {% for name, count in by_department %}<tr><td>{{ name }}</td><td>{{ count }}</td></tr>{% empty %}<tr><td colspan="2">No visits.</td></tr>{% endfor %}
+</table>
+
+<h2>Revenue ({{ request.hospital.currency }})</h2>
+<p>Charges posted on the day and not cancelled since. Bed nights are posted at discharge, so they land on the discharge day.</p>
+<table>
+  <tr><th>Day</th>{% for s in sources %}<th>{{ s }}</th>{% endfor %}<th>Charged</th><th>Collected (net of refunds)</th></tr>
+  {% for r in rows %}
+    <tr><td>{{ r.day|date:"D d M" }}</td>{% for v in r.revenue_cells %}<td>{{ v }}</td>{% endfor %}<td>{{ r.revenue_total }}</td><td>{{ r.collected }}</td></tr>
+  {% endfor %}
+  <tr><th>Total</th>{% for v in revenue_by_source %}<th>{{ v }}</th>{% endfor %}<th>{{ totals.revenue_total }}</th><th>{{ totals.collected }}</th></tr>
+</table>
+{% endblock %}
