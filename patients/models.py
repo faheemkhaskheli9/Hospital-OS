@@ -52,6 +52,11 @@ class Patient(models.Model):
     def active_allergies(self):
         return self.allergies.filter(removed_at__isnull=True)
 
+    @property
+    def allergy_status_unrecorded(self):
+        """Nobody has recorded an allergy or confirmed "no known allergies": the banner's amber state."""
+        return not self.nkda_at and not self.active_allergies.exists()
+
     def allergy_matches(self, *names):
         """Active allergies whose substance, or a drug class it belongs to (`ALLERGY_CLASSES`), appears in
         any of `names` (case-insensitive)."""

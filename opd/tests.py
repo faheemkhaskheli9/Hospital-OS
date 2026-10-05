@@ -356,9 +356,12 @@ class PrescriptionTests(TestCase):
     member = VisitTests.member
     visit = ConsultationTests.visit
 
-    def consulted(self, **kw):
+    def consulted(self, asked=True, **kw):
+        """A visit with a consultation entry; `asked` confirms "no known allergies" so prescribing is not stopped."""
         v = self.visit(**kw)
         Consultation.objects.create(hospital=v.hospital, visit=v, complaint="Fever")
+        if asked:
+            Patient.objects.filter(pk=v.patient_id).update(nkda_at=timezone.now())
         return v
 
     def prescribe(self, visit, rows=({"medicine": "Paracetamol", "dose": "500 mg", "frequency": "TDS", "duration_days": 3},)):
@@ -380,7 +383,7 @@ class PrescriptionTests(TestCase):
         page = self.client.get(reverse("prescription_print", args=[rx.pk]))
         self.assertContains(page, "Three times daily")
         self.assertContains(page, "after meals")
-        self.assertContains(page, "Allergy status not recorded")
+        self.assertContains(page, "No known allergies (confirmed")
         self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.view", object_id=str(rx.pk)).exists())
         # cancelling needs a reason and happens once
         self.assertEqual(self.client.post(reverse("prescription_cancel", args=[rx.pk]), {"reason": " "}).status_code, 400)
@@ -407,6 +410,25 @@ class PrescriptionTests(TestCase):
         rx = Prescription.objects.last()
         self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.allergy_override", object_id=str(rx.pk)).exists())
         self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])), "<strong>Allergies:</strong> Penicillin")
+
+    def test_unrecorded_allergy_status_needs_confirmation(self):
+        v = self.consulted(asked=False)
+        self.client.force_login(self.doc.user)
+        page = self.prescribe(v)
+        self.assertContains(page, "<strong>Allergy status not recorded.</strong>")
+        self.assertContains(page, reverse("patient_detail", args=[v.patient.pk]))
+        self.assertFalse(Prescription.objects.exists())
+        data = {"items-TOTAL_FORMS": 5, "items-INITIAL_FORMS": 0, "items-MIN_NUM_FORMS": 1, "items-MAX_NUM_FORMS": 1000,
+                "confirm_allergy": "1", "items-0-medicine": "Paracetamol", "items-0-dose": "500 mg",
+                "items-0-frequency": "TDS", "items-0-duration_days": 3}
+        self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), data), reverse("consultation", args=[v.pk]))
+        rx = Prescription.objects.get()
+        self.assertEqual(list(AuditEvent.objects.filter(action__startswith="opd.prescription.allergy").values_list("action", "object_id")),
+                         [("opd.prescription.allergy_unrecorded", str(rx.pk))])
+        # once the doctor records "no known allergies", the next prescription goes straight through and is not flagged
+        self.client.post(reverse("allergy_none", args=[v.patient.pk]))
+        self.assertRedirects(self.prescribe(v), reverse("consultation", args=[v.pk]))
+        self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
 
     def test_validation(self):
         v = self.consulted()

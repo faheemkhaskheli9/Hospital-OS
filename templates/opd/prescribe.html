@@ -10,6 +10,11 @@
       <p><strong>Allergy warning.</strong> This prescription contains a medicine matching the patient's recorded allergies: {{ allergy_matches|join:", " }}.</p>
       <p><label><input type="checkbox" name="confirm_allergy" value="1"> I have checked the allergy and still want to prescribe</label></p>
     </div>
+  {% elif allergy_unrecorded %}
+    <div role="alert" style="color:#8a5a00">
+      <p><strong>Allergy status not recorded.</strong> Ask the patient, then record the allergy or "no known allergies" on the <a href="{% url 'patient_detail' visit.patient.pk %}">patient page</a>.</p>
+      <p><label><input type="checkbox" name="confirm_allergy" value="1"> I could not record the allergy status and still want to prescribe</label></p>
+    </div>
   {% endif %}
   {{ formset.management_form }}
   {{ formset.non_form_errors }}

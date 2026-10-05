@@ -206,8 +206,10 @@ def medication_order(request, pk):
     if not form.is_valid():
         return _render_admission(request, admission, status=400, med_order_form=form)
     allergy_matches = admission.patient.allergy_matches(form.cleaned_data["medicine"].name)
-    if allergy_matches and not request.POST.get("confirm_allergy"):
-        return _render_admission(request, admission, med_order_form=form, allergy_matches=allergy_matches)
+    unrecorded = admission.patient.allergy_status_unrecorded
+    if (allergy_matches or unrecorded) and not request.POST.get("confirm_allergy"):
+        return _render_admission(request, admission, med_order_form=form, allergy_matches=allergy_matches,
+                                 allergy_unrecorded=unrecorded)
     with transaction.atomic():
         if Admission.objects.select_for_update().get(pk=admission.pk).discharged_at:  # vs. a concurrent discharge
             return HttpResponseBadRequest("This patient is discharged; no new medication orders.")
@@ -217,6 +219,8 @@ def medication_order(request, pk):
         AuditEvent.record(request, "ipd.medication.order", order)
         if allergy_matches:
             AuditEvent.record(request, "ipd.medication.allergy_override", order)
+        if unrecorded:
+            AuditEvent.record(request, "ipd.medication.allergy_unrecorded", order)
     return redirect("admission_detail", admission.pk)
 
 

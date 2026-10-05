@@ -283,6 +283,24 @@ class AdmissionTests(TestCase):
         self.assertRedirects(self.client.post(order_url, {**data, "confirm_allergy": "1"}), reverse("admission_detail", args=[stay.pk]))
         order = MedicationOrder.objects.get()
         self.assertTrue(AuditEvent.objects.filter(action="ipd.medication.allergy_override", object_id=str(order.pk)).exists())
+        self.assertFalse(AuditEvent.objects.filter(action="ipd.medication.allergy_unrecorded").exists())  # status was recorded
+
+    def test_medication_order_unrecorded_allergy_status(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        med = Medicine.objects.create(hospital=self.a, name="Paracetamol", strength="1 g", form="infusion")
+        order_url, data = reverse("medication_order", args=[stay.pk]), {"medicine": med.pk, "dose": "1 g IV", "frequency": "QID"}
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.post(order_url, data), "<strong>Allergy status not recorded.</strong>")
+        self.assertFalse(MedicationOrder.objects.exists())
+        self.assertRedirects(self.client.post(order_url, {**data, "confirm_allergy": "1"}), reverse("admission_detail", args=[stay.pk]))
+        order = MedicationOrder.objects.get()
+        self.assertEqual(list(AuditEvent.objects.filter(action="ipd.medication.allergy_unrecorded").values_list("object_id", flat=True)),
+                         [str(order.pk)])
+        Patient.objects.filter(pk=self.p1.pk).update(nkda_at=timezone.now())
+        self.assertRedirects(self.client.post(order_url, data), reverse("admission_detail", args=[stay.pk]))
+        self.assertEqual(AuditEvent.objects.filter(action="ipd.medication.allergy_unrecorded").count(), 1)
 
     def test_mar_warns_on_allergy_recorded_after_order(self):
         self.client.force_login(self.rec.user)
@@ -354,6 +372,7 @@ class AdmissionTests(TestCase):
         retired = Medicine.objects.create(hospital=self.a, name="Old", form="tablet", is_active=False)
         foreign = Medicine.objects.create(hospital=self.b, name="Ceftriaxone", strength="1 g", form="injection")
         order_data = {"medicine": ceftri.pk, "dose": "1 g IV", "frequency": "BD", "instructions": "over 30 min"}
+        Patient.objects.filter(pk=self.p1.pk).update(nkda_at=timezone.now())  # asked: ordering is not stopped
         self.assertEqual(self.client.post(order_url, order_data).status_code, 403)  # receptionist
         self.client.force_login(self.nurse.user)
         self.assertEqual(self.client.post(order_url, order_data).status_code, 403)  # nurses give, doctors order
