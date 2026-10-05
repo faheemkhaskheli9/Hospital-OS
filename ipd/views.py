@@ -12,6 +12,7 @@ from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
 
 from patients.models import Patient
+from patients.views import record_nkda
 
 from .forms import (
     AdministrationForm, AdmissionForm, BedsForm, BedStatusForm, DischargeForm, MedicationOrderForm, NursingEntryForm, RoomForm,
@@ -155,6 +156,7 @@ def _render_admission(request, admission, status=200, **forms):
         "med_order_form": MedicationOrderForm(hospital=request.hospital) if can("ipd.med_order") else None,
         "can_stop_medication": can("ipd.med_order"),
         "can_administer": can("ipd.mar"),
+        "can_record_allergy": has_perm(request.membership, "allergy.record"),
         "administration_statuses": MedicationAdministration.Status.choices,
         "lab_orders": admission.lab_orders.prefetch_related("items__test"),
         "lab_order_url": reverse("lab_order_admission", args=[admission.pk]) if can("lab.order") else "",
@@ -207,6 +209,8 @@ def medication_order(request, pk):
         return _render_admission(request, admission, status=400, med_order_form=form)
     allergy_matches = admission.patient.allergy_matches(form.cleaned_data["medicine"].name)
     unrecorded = admission.patient.allergy_status_unrecorded
+    if unrecorded and request.POST.get("record_nkda") and has_perm(request.membership, "allergy.record"):
+        unrecorded = not record_nkda(request, admission.patient)
     if (allergy_matches or unrecorded) and not request.POST.get("confirm_allergy"):
         return _render_admission(request, admission, med_order_form=form, allergy_matches=allergy_matches,
                                  allergy_unrecorded=unrecorded)

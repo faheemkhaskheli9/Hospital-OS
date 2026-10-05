@@ -111,14 +111,23 @@ def allergy_add(request, pk):
 @require_POST
 def allergy_none(request, pk):
     """Confirm the patient was asked and has no known allergies (NKDA)."""
+    patient = get_object_or_404(Patient, pk=pk, hospital=request.hospital)
+    if not record_nkda(request, patient):
+        return HttpResponseBadRequest("The patient has recorded allergies; remove them first if they are wrong.")
+    return redirect("patient_detail", pk=patient.pk)
+
+
+def record_nkda(request, patient):
+    """Records "asked: no known allergies" under the patient lock. False if the patient has an active allergy.
+    Also used from the prescribing/ordering notice, so the doctor need not leave the form."""
     with transaction.atomic():
-        patient = get_object_or_404(Patient.objects.select_for_update(), pk=pk, hospital=request.hospital)
+        patient = Patient.objects.select_for_update().get(pk=patient.pk)
         if patient.active_allergies.exists():
-            return HttpResponseBadRequest("The patient has recorded allergies; remove them first if they are wrong.")
+            return False
         patient.nkda_by, patient.nkda_at = request.user, timezone.now()
         patient.save(update_fields=["nkda_by", "nkda_at"])
         AuditEvent.record(request, "patient.allergy.none", patient)
-    return redirect("patient_detail", pk=patient.pk)
+    return True
 
 
 @require_perm("allergy.record")

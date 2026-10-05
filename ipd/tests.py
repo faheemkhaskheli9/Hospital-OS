@@ -302,6 +302,20 @@ class AdmissionTests(TestCase):
         self.assertRedirects(self.client.post(order_url, data), reverse("admission_detail", args=[stay.pk]))
         self.assertEqual(AuditEvent.objects.filter(action="ipd.medication.allergy_unrecorded").count(), 1)
 
+    def test_medication_order_records_nkda_from_notice(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        med = Medicine.objects.create(hospital=self.a, name="Paracetamol", strength="1 g", form="infusion")
+        order_url, data = reverse("medication_order", args=[stay.pk]), {"medicine": med.pk, "dose": "1 g IV", "frequency": "QID"}
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.post(order_url, data), 'name="record_nkda"')
+        self.assertRedirects(self.client.post(order_url, {**data, "record_nkda": "1"}), reverse("admission_detail", args=[stay.pk]))
+        self.assertTrue(MedicationOrder.objects.exists())
+        self.assertIsNotNone(Patient.objects.get(pk=self.p1.pk).nkda_at)
+        self.assertEqual(AuditEvent.objects.filter(action="patient.allergy.none").count(), 1)
+        self.assertFalse(AuditEvent.objects.filter(action="ipd.medication.allergy_unrecorded").exists())
+
     def test_mar_warns_on_allergy_recorded_after_order(self):
         self.client.force_login(self.rec.user)
         self.admit(self.p1, self.bed1)

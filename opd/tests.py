@@ -430,6 +430,21 @@ class PrescriptionTests(TestCase):
         self.assertRedirects(self.prescribe(v), reverse("consultation", args=[v.pk]))
         self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
 
+    def test_record_nkda_from_prescribing_notice(self):
+        v = self.consulted(asked=False)
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.prescribe(v), 'name="record_nkda"')
+        data = {"items-TOTAL_FORMS": 5, "items-INITIAL_FORMS": 0, "items-MIN_NUM_FORMS": 1, "items-MAX_NUM_FORMS": 1000,
+                "record_nkda": "1", "items-0-medicine": "Paracetamol", "items-0-dose": "500 mg",
+                "items-0-frequency": "TDS", "items-0-duration_days": 3}
+        # one submit records "no known allergies" and saves the prescription, with no override event
+        self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), data), reverse("consultation", args=[v.pk]))
+        self.assertEqual(Prescription.objects.get().items.get().medicine, "Paracetamol")
+        v.patient.refresh_from_db()
+        self.assertEqual((v.patient.nkda_by, v.patient.allergy_status_unrecorded), (self.doc.user, False))
+        self.assertEqual(AuditEvent.objects.filter(action="patient.allergy.none", object_id=str(v.patient.pk)).count(), 1)
+        self.assertFalse(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").exists())
+
     def test_validation(self):
         v = self.consulted()
         self.client.force_login(self.doc.user)

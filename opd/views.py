@@ -12,6 +12,7 @@ from billing.models import cancel_charges, charge_visit
 from hospitals.models import AuditEvent, Membership
 from hospitals.permissions import has_perm, require_perm
 from patients.models import Patient
+from patients.views import record_nkda
 
 from .forms import ConsultationForm, DepartmentForm, LeaveForm, PrescriptionItemFormSet, ScheduleForm, VisitForm
 from .models import Department, DoctorLeave, DoctorSchedule, Prescription, Visit
@@ -144,6 +145,8 @@ def prescribe(request, pk):
     if formset.is_bound and formset.is_valid():
         allergy_matches = visit.patient.allergy_matches(*(f.cleaned_data.get("medicine") for f in formset.forms))
         unrecorded = visit.patient.allergy_status_unrecorded
+        if unrecorded and request.POST.get("record_nkda") and has_perm(request.membership, "allergy.record"):
+            unrecorded = not record_nkda(request, visit.patient)
         if not (allergy_matches or unrecorded) or request.POST.get("confirm_allergy"):
             with transaction.atomic():
                 prescription = Prescription.objects.create(hospital=request.hospital, visit=visit, written_by=request.user)
@@ -156,7 +159,8 @@ def prescribe(request, pk):
                     AuditEvent.record(request, "opd.prescription.allergy_unrecorded", prescription)
             return redirect("consultation", visit.pk)
     return render(request, "opd/prescribe.html", {"visit": visit, "formset": formset, "allergy_matches": allergy_matches,
-                                                  "allergy_unrecorded": unrecorded})
+                                                  "allergy_unrecorded": unrecorded,
+                                                  "can_record_allergy": has_perm(request.membership, "allergy.record")})
 
 
 @require_perm("opd.prescribe")
