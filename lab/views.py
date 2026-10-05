@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Q
@@ -16,6 +18,7 @@ from .forms import AmendForm, LabOrderForm, LabTestForm, ResultForm
 from .models import UNACKNOWLEDGED_CRITICAL, LabOrder, LabOrderItem, LabResultAmendment, LabTest
 
 Status = LabOrderItem.Status
+RECENT_REPORT = timedelta(hours=24)  # a result this fresh usually answers the question a repeat would ask
 
 
 @require_perm("lab.setup")
@@ -76,10 +79,12 @@ def order(request, pk, source):
     form = LabOrderForm(request.POST or None, hospital=request.hospital)
     duplicates = []
     if form.is_bound and form.is_valid():
-        # The same test still open for this patient (from OPD or IPD): warn and confirm, since a
-        # repeat is sometimes intended but usually a second sample and a second charge by mistake.
+        # The same test still open for this patient (from OPD or IPD), or reported within the last
+        # RECENT_REPORT: warn and confirm, since a repeat is sometimes intended but usually a second
+        # sample and a second charge by mistake.
         duplicates = list(LabOrderItem.objects.filter(
-            order__patient=patient, status__in=LabOrderItem.OPEN, test__in=form.cleaned_data["tests"],
+            Q(status__in=LabOrderItem.OPEN) | Q(status=Status.REPORTED, reported_at__gte=timezone.now() - RECENT_REPORT),
+            order__patient=patient, test__in=form.cleaned_data["tests"],
         ).select_related("test", "order__ordered_by"))
         if not duplicates or request.POST.get("confirm_duplicate"):
             with transaction.atomic():

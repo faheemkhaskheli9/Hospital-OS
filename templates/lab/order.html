@@ -5,9 +5,9 @@
 <form method="post">{% csrf_token %}
   {% if duplicates %}
     <div role="alert" style="color:#b00020">
-      <p><strong>Duplicate order warning.</strong> These tests are already ordered for this patient and not yet reported:</p>
+      <p><strong>Duplicate order warning.</strong> These tests are already ordered for this patient and not yet reported, or were reported in the last 24 hours:</p>
       <ul>{% for item in duplicates %}
-        <li>{{ item.test.code }} {{ item.test.name }} — {{ item.get_status_display }}, ordered {{ item.order.ordered_at|date:"d M Y H:i" }} by {{ item.order.ordered_by|default:"—" }}</li>
+        <li>{{ item.test.code }} {{ item.test.name }} — {% if item.reported_at %}Reported {{ item.reported_at|date:"d M Y H:i" }}: {{ item.result }} {{ item.flag }}{% else %}{{ item.get_status_display }}{% endif %}, ordered {{ item.order.ordered_at|date:"d M Y H:i" }} by {{ item.order.ordered_by|default:"—" }}</li>
       {% endfor %}</ul>
       <p><label><input type="checkbox" name="confirm_duplicate" value="1"> I want a repeat test, order them again</label></p>
     </div>

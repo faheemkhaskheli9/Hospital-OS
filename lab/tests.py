@@ -1,4 +1,4 @@
-from datetime import time
+from datetime import time, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -162,6 +162,25 @@ class LabOrderTests(TestCase):
         other_order = LabOrder.objects.create(hospital=self.a, patient=other, visit=self.visit, ordered_by=self.doc.user)
         LabOrderItem.objects.create(order=other_order, test=self.hb)
         self.assertRedirects(self.order_visit(self.hb), reverse("consultation", args=[self.visit.pk]))
+
+    def test_recently_reported_test_warns(self):
+        self.client.force_login(self.doc.user)
+        self.order_visit(self.hb)
+        hours_ago = lambda h: timezone.now() - timedelta(hours=h)
+        LabOrderItem.objects.filter(test=self.hb).update(status=LabOrderItem.Status.REPORTED, result_value=Decimal("9.1"),
+                                                         unit="g/dL", ref_low=Decimal("13.5"), reported_at=hours_ago(2))
+        url = reverse("lab_order_admission", args=[self.stay.pk])
+        response = self.client.post(url, {"tests": [self.hb.pk]})
+        self.assertContains(response, "Duplicate order warning")
+        self.assertContains(response, ": 9.1 g/dL L")
+        self.assertEqual(LabOrder.objects.count(), 1)
+        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk], "confirm_duplicate": "1"}),
+                             reverse("admission_detail", args=[self.stay.pk]))
+        self.assertEqual(AuditEvent.objects.filter(action="lab.order.duplicate_override").count(), 1)
+        # Older than 24 hours: a follow-up orders straight through.
+        LabOrderItem.objects.filter(test=self.hb).update(status=LabOrderItem.Status.REPORTED, reported_at=hours_ago(25))
+        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk]}), reverse("admission_detail", args=[self.stay.pk]))
+        self.assertEqual(AuditEvent.objects.filter(action="lab.order.duplicate_override").count(), 1)
 
     def test_sample_path_result_snapshot_and_report(self):
         order = LabOrder.objects.create(hospital=self.a, patient=self.patient, visit=self.visit, ordered_by=self.doc.user)
