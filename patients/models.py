@@ -5,6 +5,19 @@ from django.db import models
 from hospitals.models import Hospital
 
 
+def normalize_phone(value):
+    """Digits only, Pakistani country code folded to the trunk 0: "+92 300-1234567" -> "03001234567"."""
+    # ponytail: Pakistan numbering only; a foreign number keeps its digits and still matches itself
+    digits = "".join(c for c in value if c.isdigit())
+    if digits.startswith("0092"):
+        digits = digits[4:]
+    elif digits.startswith("92") and len(digits) == 12:
+        digits = digits[2:]
+    if len(digits) == 10 and digits.startswith("3"):  # mobile typed without the leading 0
+        digits = "0" + digits
+    return digits
+
+
 class Patient(models.Model):
     class Sex(models.TextChoices):
         MALE = "M", "Male"

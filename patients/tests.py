@@ -4,7 +4,7 @@ from django.urls import reverse
 
 from hospitals.models import AuditEvent, Hospital, Membership
 
-from .models import Allergy, Patient, allergy_terms
+from .models import Allergy, Patient, allergy_terms, normalize_phone
 
 User = get_user_model()
 Role = Membership.Role
@@ -115,6 +115,23 @@ class FoundationTests(TestCase):
         response = self.client.post(reverse("patient_register"), {"full_name": "Zed", "sex": "M", "phone": "03001234567"})
         self.assertEqual(response.status_code, 302)
         self.assertNotContains(self.client.get(response.url), "B-000001")
+
+    def test_phone_formats_are_normalised_for_duplicates_and_search(self):
+        for raw in ["0300-1234567", "+92 300 1234567", "0092-300-1234567", "300 1234567", "(0300) 123 4567"]:
+            self.assertEqual(normalize_phone(raw), "03001234567", raw)
+        self.assertEqual(normalize_phone("021-34567890"), "02134567890")  # landline keeps its own digits
+        self.client.force_login(self.reception)
+        first = self.client.post(reverse("patient_register"), {"full_name": "Sana", "sex": "F", "phone": "0300-1234567"})
+        self.assertEqual(first.status_code, 302)
+        sana = Patient.objects.get(full_name="Sana")
+        self.assertEqual(sana.phone, "03001234567")
+        again = self.client.post(reverse("patient_register"), {"full_name": "Sana B", "sex": "F", "phone": "+92 300 1234567"})
+        self.assertContains(again, "Possible existing record")
+        self.assertContains(again, sana.mrn)
+        self.assertContains(self.client.get(reverse("patient_list") + "?q=0300-1234567"), sana.mrn)
+        bad = self.client.post(reverse("patient_register"), {"full_name": "X", "sex": "M", "phone": "call me"})
+        self.assertContains(bad, "Enter a phone number")
+        self.assertEqual(Patient.objects.filter(hospital=self.a).count(), 1)
 
     def test_deactivated_membership_loses_access_immediately(self):
         self.client.force_login(self.reception)

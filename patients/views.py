@@ -1,3 +1,5 @@
+import re
+
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q
@@ -10,7 +12,9 @@ from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
 
 from .forms import AllergyForm, PatientForm
-from .models import Allergy, Patient
+from .models import Allergy, Patient, normalize_phone
+
+PHONE_LIKE = re.compile(r"^\+?[\d\s()-]{7,}$")
 
 
 @require_perm("patient.view")
@@ -18,9 +22,10 @@ def patient_list(request):
     patients = Patient.objects.filter(hospital=request.hospital)
     q = request.GET.get("q", "").strip()
     if q:
-        patients = patients.filter(
-            Q(full_name__icontains=q) | Q(mrn__iexact=q) | Q(phone__icontains=q) | Q(cnic=q)
-        )
+        match = Q(full_name__icontains=q) | Q(mrn__iexact=q) | Q(phone__icontains=q) | Q(cnic=q)
+        if PHONE_LIKE.match(q):  # "0300-1234567" finds the stored "03001234567"
+            match |= Q(phone__contains=normalize_phone(q))
+        patients = patients.filter(match)
     page = Paginator(patients, 25).get_page(request.GET.get("page"))
     AuditEvent.record_many(request, "patient.list", page)
     return render(request, "patients/list.html", {
@@ -30,7 +35,8 @@ def patient_list(request):
 
 def possible_duplicates(hospital, data):
     """Patients in this hospital sharing name + DOB, phone, or CNIC with `data`."""
-    # ponytail: exact match on stored values; normalise phone/name spelling if real duplicates slip past
+    # phone is stored normalised (PatientForm.clean_phone, migration 0004), so exact match covers its formats
+    # ponytail: name is exact (case-insensitive); spelling variants slip past, add fuzzy matching if they bite
     match = Q()
     if data.get("date_of_birth"):
         match |= Q(full_name__iexact=data["full_name"].strip(), date_of_birth=data["date_of_birth"])
