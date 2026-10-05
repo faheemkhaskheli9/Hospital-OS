@@ -2,6 +2,7 @@ from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Exists, OuterRef
+from django.utils import timezone
 
 from hospitals.models import Hospital, Membership
 from opd.models import PrescriptionItem, Vitals
@@ -139,6 +140,12 @@ class NursingEntry(Vitals):
 
     class Meta:
         ordering = ["-pk"]
+
+    def vitals_subject(self):
+        admission = getattr(self, "admission", None)  # None on an entry not tied to an admission yet
+        if admission is None:
+            return None, None
+        return admission.patient, timezone.localdate(self.recorded_at) if self.recorded_at else timezone.localdate()
 
     def save(self, *args, **kwargs):
         if self.pk is not None:

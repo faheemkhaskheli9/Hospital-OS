@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -287,11 +287,48 @@ class ConsultationTests(TestCase):
         v = self.visit()
         self.client.force_login(self.doc.user)
         self.write(v, temperature_c="36.8")
-        self.assertNotContains(self.client.get(reverse("consultation", args=[v.pk])), "Outside adult reference range")
+        self.assertNotContains(self.client.get(reverse("consultation", args=[v.pk])), "Outside the reference range")
         self.write(v, based_on=Consultation.objects.get().pk, pulse=130, correction_reason="Recounted")
         page = self.client.get(reverse("consultation", args=[v.pk]))
         self.assertContains(page, 'pulse 130 <strong class="vflag">H</strong>', html=False)
-        self.assertContains(page, "Outside adult reference range")
+        self.assertContains(page, "Outside the reference range for adult (no date of birth)")
+
+    def test_vital_ranges_follow_patient_age(self):
+        def entry(dob, **vitals):
+            self.p1.date_of_birth = dob
+            return Consultation(visit=Visit(patient=self.p1, date=date(2026, 10, 5)), **vitals)
+
+        # Normal for a 3-year-old, high/low for an adult; diastolic is not flagged for children
+        toddler = entry(date(2023, 6, 1), pulse=120, resp_rate=30, bp_systolic=95, bp_diastolic=50)
+        self.assertEqual((toddler.age_months, toddler.vital_flags, toddler.vital_range_label), (40, {}, "age 3 years"))
+        adult = entry(None, pulse=120, resp_rate=30, bp_systolic=95, bp_diastolic=50)
+        self.assertEqual(adult.vital_flags, {"pulse": "H", "resp_rate": "H", "bp_diastolic": "L"})
+        # Newborn: pulse 110 is low, 150 normal; band edges are inclusive and switch on the birthday month
+        self.assertEqual(entry(date(2026, 9, 20), pulse=110).vital_flags, {"pulse": "L"})
+        self.assertEqual(entry(date(2026, 9, 20), pulse=150, resp_rate=60).vital_flags, {})
+        self.assertEqual(entry(date(2026, 9, 20), pulse=150).vital_range_label, "age 0 months")
+        self.assertEqual(entry(date(2025, 10, 5), pulse=105).age_months, 12)  # 1st birthday today
+        self.assertEqual(entry(date(2025, 10, 6), pulse=105).age_months, 11)  # tomorrow
+        self.assertEqual(entry(date(2025, 10, 6), pulse=105).vital_flags, {"pulse": "L"})  # 6-11 months: 110-170
+        self.assertEqual(entry(date(2025, 10, 5), pulse=105).vital_flags, {})  # 1 year: 105-150
+        # 16 and over use adult ranges; temperature and SpO2 are the same at every age
+        self.assertEqual(entry(date(2010, 10, 5), pulse=110).vital_flags, {"pulse": "H"})
+        self.assertEqual(entry(date(2010, 10, 6), pulse=110, spo2=93, temperature_c=Decimal("38.2")).vital_flags, {"spo2": "L", "temperature_c": "H"})
+        # A date of birth after the visit is a data error: adult ranges, labelled as unknown
+        self.assertEqual(entry(date(2027, 1, 1)).vital_range_label, "adult (no date of birth)")
+
+        self.p1.date_of_birth = date(2024, 1, 1)
+        self.p1.save()
+        v = self.visit()
+        self.client.force_login(self.doc.user)
+        self.write(v, pulse=130, resp_rate=28, bp_systolic=95, bp_diastolic=55)
+        page = self.client.get(reverse("consultation", args=[v.pk]))
+        # pulse 130 / RR 28 are normal for a toddler (an adult would get H on both); the fever still flags
+        self.assertContains(page, "pulse 130")
+        self.assertNotContains(page, "pulse 130 <strong", html=False)
+        self.assertNotContains(page, "RR 28 <strong", html=False)
+        self.assertContains(page, 'temp 38.5 °C <strong class="vflag">H</strong>', html=False)
+        self.assertContains(page, "Outside the reference range for age ")
 
     def test_roles_and_tenant_scope(self):
         v, other = self.visit(), self.visit(patient=self.p2, schedule=self.s2)

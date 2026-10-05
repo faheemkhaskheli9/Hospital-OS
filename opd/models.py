@@ -136,7 +136,6 @@ class Vitals(models.Model):
     weight_kg = models.DecimalField("Weight (kg)", max_digits=4, decimal_places=1, null=True, blank=True, validators=[MinValueValidator(Decimal("0.2")), MaxValueValidator(400)])
 
     # Adult reference ranges (low, high), inclusive; None = no bound. Weight has no "normal".
-    # ponytail: adult ranges for every patient; age-banded ranges (children, neonates) if paediatrics needs them.
     NORMAL_RANGES = {
         "bp_systolic": (90, 139),
         "bp_diastolic": (60, 89),
@@ -145,15 +144,62 @@ class Vitals(models.Model):
         "resp_rate": (12, 20),
         "spo2": (95, None),
     }
+    # Under 16: Royal Children's Hospital Melbourne "Acceptable ranges for physiological variables"
+    # (rch.org.au clinical guideline). (from age in months, systolic BP, pulse, respiratory rate); each row
+    # holds until the next. The table gives no diastolic, so a child's diastolic is not flagged.
+    CHILD_RANGES = [
+        (0, (60, 95), (120, 170), (25, 60)),
+        (3, (60, 105), (115, 170), (25, 60)),
+        (6, (75, 105), (110, 170), (20, 55)),
+        (12, (70, 105), (105, 150), (20, 45)),
+        (24, (70, 105), (95, 150), (20, 40)),
+        (48, (75, 110), (80, 150), (17, 30)),
+        (72, (80, 115), (75, 140), (16, 30)),
+        (96, (80, 115), (70, 130), (16, 30)),
+        (120, (85, 120), (60, 130), (15, 25)),
+        (144, (90, 120), (65, 120), (15, 25)),
+        (168, (90, 125), (60, 115), (14, 25)),
+    ]
+    ADULT_FROM_MONTHS = 192
 
     class Meta:
         abstract = True
 
+    def vitals_subject(self):
+        """(patient, date of the reading) for age-banded ranges; (None, None) → adult ranges."""
+        return None, None
+
+    @property
+    def age_months(self):
+        """Patient's age in whole months on the day of the reading; None without a usable date of birth."""
+        patient, day = self.vitals_subject()
+        dob = patient.date_of_birth if patient else None
+        if dob is None or day is None or dob > day:
+            return None
+        return (day.year - dob.year) * 12 + day.month - dob.month - (day.day < dob.day)
+
+    def normal_ranges(self):
+        months = self.age_months
+        if months is None or months >= self.ADULT_FROM_MONTHS:
+            return self.NORMAL_RANGES
+        _, systolic, pulse, resp = next(r for r in reversed(self.CHILD_RANGES) if months >= r[0])
+        return {**self.NORMAL_RANGES, "bp_systolic": systolic, "bp_diastolic": (None, None), "pulse": pulse, "resp_rate": resp}
+
+    @property
+    def vital_range_label(self):
+        """Which reference range the flags use, for the legend."""
+        months = self.age_months
+        if months is None:
+            return "adult (no date of birth)"
+        if months >= self.ADULT_FROM_MONTHS:
+            return "adult"
+        return f"age {months} months" if months < 24 else f"age {months // 12} years"
+
     @property
     def vital_flags(self):
-        """{field: "H" | "L"} for each recorded vital outside its adult reference range."""
+        """{field: "H" | "L"} for each recorded vital outside the reference range for the patient's age."""
         flags = {}
-        for field, (low, high) in self.NORMAL_RANGES.items():
+        for field, (low, high) in self.normal_ranges().items():
             value = getattr(self, field)
             if value is None:
                 continue
@@ -181,6 +227,10 @@ class Consultation(Vitals):
     class Meta:
         ordering = ["pk"]
         constraints = [models.UniqueConstraint(fields=["visit"], condition=models.Q(corrects__isnull=True), name="one_original_consultation_per_visit")]
+
+    def vitals_subject(self):
+        visit = getattr(self, "visit", None)  # None on an entry not tied to a visit yet
+        return (visit.patient, visit.date) if visit else (None, None)
 
     def save(self, *args, **kwargs):
         if self.pk is not None:

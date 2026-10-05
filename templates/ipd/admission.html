@@ -46,7 +46,7 @@
     {% endwith %}
   {% empty %}<tr><td colspan="9">No entries yet.</td></tr>{% endfor %}
 </table>
-<p class="vflag">H / L = outside the adult reference range (high / low).</p>
+{% if chart %}<p class="vflag">H / L = outside the reference range for {{ chart.0.vital_range_label }} (high / low).</p>{% endif %}
 
 {% if chart_form %}
   <h3>Add chart entry</h3>

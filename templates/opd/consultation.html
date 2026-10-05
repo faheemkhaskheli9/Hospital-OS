@@ -29,7 +29,7 @@
       · RR {{ e.resp_rate|default:"—" }}{% if f.resp_rate %} <strong class="vflag">{{ f.resp_rate }}</strong>{% endif %}
       · SpO₂ {{ e.spo2|default:"—" }}%{% if f.spo2 %} <strong class="vflag">{{ f.spo2 }}</strong>{% endif %}
       · weight {{ e.weight_kg|default:"—" }} kg</p>
-    {% if f %}<p class="vflag">Outside adult reference range: H = high, L = low.</p>{% endif %}
+    {% if f %}<p class="vflag">Outside the reference range for {{ e.vital_range_label }}: H = high, L = low.</p>{% endif %}
     {% endwith %}
     <p><strong>Complaint:</strong> {{ e.complaint|linebreaksbr }}</p>
     <p><strong>Diagnosis:</strong> {{ e.diagnosis|default:"—"|linebreaksbr }}</p>
