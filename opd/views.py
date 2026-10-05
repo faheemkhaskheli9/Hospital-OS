@@ -118,7 +118,7 @@ def consultation(request, pk):
         "visit": visit, "entries": entries[::-1], "form": form,
         "prescriptions": visit.prescriptions.prefetch_related("items").select_related("written_by", "cancelled_by"),
         "can_prescribe": can_write and has_perm(request.membership, "opd.prescribe") and bool(entries) and visit.status != Visit.Status.CANCELLED,
-        "lab_orders": visit.lab_orders.prefetch_related("items__test"),
+        "lab_orders": visit.lab_orders.prefetch_related("items__test", "items__amendments"),
         "lab_order_url": reverse("lab_order_visit", args=[visit.pk])
         if can_write and has_perm(request.membership, "lab.order") and visit.status != Visit.Status.CANCELLED else "",
     })

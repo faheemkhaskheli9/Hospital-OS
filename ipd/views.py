@@ -158,7 +158,7 @@ def _render_admission(request, admission, status=200, **forms):
         "can_administer": can("ipd.mar"),
         "can_record_allergy": has_perm(request.membership, "allergy.record"),
         "administration_statuses": MedicationAdministration.Status.choices,
-        "lab_orders": admission.lab_orders.prefetch_related("items__test"),
+        "lab_orders": admission.lab_orders.prefetch_related("items__test", "items__amendments"),
         "lab_order_url": reverse("lab_order_admission", args=[admission.pk]) if can("lab.order") else "",
         **forms,
     }, status=status)

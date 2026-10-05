@@ -234,6 +234,8 @@ class LabOrderTests(TestCase):
         report = self.client.get(reverse("lab_report", args=[order.pk]))
         self.assertContains(report, "was 18.2 g/dL (Transcription error)")
         self.assertNotContains(report, "Amend result")  # doctors read, the lab amends
+        self.assertContains(self.client.get(reverse("consultation", args=[self.visit.pk])),
+                            'HB (Reported, <strong class="vflag">amended</strong>)', html=False)
         self.assertEqual(self.client.get(url).status_code, 403)
         self.client.force_login(self.member("btech", self.b, Role.LAB_TECH).user)
         self.assertEqual(self.client.get(url).status_code, 404)

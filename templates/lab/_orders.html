@@ -3,6 +3,6 @@
 <ul>
   {% for o in lab_orders %}
     <li><a href="{% url 'lab_report' o.pk %}">{{ o.ordered_at }}</a>:
-      {% for i in o.items.all %}{{ i.test.code }} ({{ i.get_status_display }}{% if i.flag %}, {{ i.flag }}{% endif %}){% if not forloop.last %}, {% endif %}{% endfor %}</li>
+      {% for i in o.items.all %}{{ i.test.code }} ({{ i.get_status_display }}{% if i.flag %}, {{ i.flag }}{% endif %}{% if i.amendments.all %}, <strong class="vflag">amended</strong>{% endif %}){% if not forloop.last %}, {% endif %}{% endfor %}</li>
   {% empty %}<li>None.</li>{% endfor %}
 </ul>
