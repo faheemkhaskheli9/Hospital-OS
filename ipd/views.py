@@ -15,7 +15,7 @@ from patients.models import Patient
 from patients.views import record_nkda
 
 from .forms import (
-    AdministrationForm, AdmissionForm, BedsForm, BedStatusForm, DischargeForm, MedicationOrderForm, NursingEntryForm, RoomForm,
+    AdministrationForm, AdmissionForm, AttendingForm, BedsForm, BedStatusForm, DischargeForm, MedicationOrderForm, NursingEntryForm, RoomForm,
     TransferForm, WardForm,
 )
 from .models import Admission, Bed, MedicationAdministration, MedicationOrder, Room, Transfer, Ward, orders_needing_allergy_review
@@ -138,6 +138,11 @@ def _admission(request, pk):
     )
 
 
+def _covering(request, admission):
+    """True when the user is not the stay's attending doctor (they discharge only as cover)."""
+    return request.membership.pk != admission.doctor_id
+
+
 def _render_admission(request, admission, status=200, **forms):
     """The admission page; `forms` overrides a blank form with a posted one that failed validation."""
     def can(perm):
@@ -149,7 +154,8 @@ def _render_admission(request, admission, status=200, **forms):
         "chart": admission.nursing_entries.select_related("recorded_by"),
         "transfer_form": TransferForm(hospital=request.hospital) if can("ipd.transfer") else None,
         "chart_form": NursingEntryForm() if can("ipd.chart") else None,
-        "discharge_form": DischargeForm() if can("ipd.discharge") else None,
+        "discharge_form": DischargeForm(covering=_covering(request, admission)) if can("ipd.discharge") else None,
+        "attending_form": AttendingForm(hospital=request.hospital) if can("ipd.discharge") else None,
         "medication_orders": admission.medication_orders.select_related("medicine", "ordered_by", "stopped_by")
                                       .annotate(issued=Coalesce(Sum("dispensings__quantity"), 0) * -1)
                                       .prefetch_related("administrations__recorded_by"),
@@ -306,14 +312,18 @@ def admission_transfer(request, pk):
 @require_http_methods(["POST"])
 def admission_discharge(request, pk):
     admission = _admission(request, pk)
-    form = DischargeForm(request.POST, instance=admission)
+    covering = _covering(request, admission)
+    form = DischargeForm(request.POST, instance=admission, covering=covering)
     if admission.discharged_at:
         return HttpResponseBadRequest("This patient is already discharged.")
     if not form.is_valid():
         return _render_admission(request, admission, status=400, discharge_form=form)
     with transaction.atomic():
-        if Admission.objects.select_for_update().get(pk=admission.pk).discharged_at:
+        locked = Admission.objects.select_for_update().get(pk=admission.pk)
+        if locked.discharged_at:
             return HttpResponseBadRequest("This patient is already discharged.")
+        if locked.doctor_id != admission.doctor_id:  # attending doctor changed since the page was checked
+            return HttpResponseBadRequest("The attending doctor just changed; reload the page and try again.")
         admission = form.save(commit=False)
         admission.discharged_by, admission.discharged_at = request.user, timezone.now()
         admission.allergy_status = admission.patient.allergy_status_text(since=admission.admitted_at)
@@ -321,7 +331,30 @@ def admission_discharge(request, pk):
         Bed.objects.filter(pk=admission.bed_id).update(status=Bed.Status.CLEANING)
         charge_bed_nights(admission, request.user)
         AuditEvent.record(request, "ipd.admission.discharge", admission)
+        if covering:
+            AuditEvent.record(request, "ipd.admission.discharge_covering", admission)
     return redirect("discharge_summary", admission.pk)
+
+
+@require_perm("ipd.discharge")
+@require_POST
+def admission_attending(request, pk):
+    """Hands an open stay to another doctor (e.g. on a rota change); audited."""
+    admission = _admission(request, pk)
+    form = AttendingForm(request.POST, hospital=request.hospital, instance=admission)
+    if admission.discharged_at:
+        return HttpResponseBadRequest("This patient is discharged; the attending doctor no longer changes.")
+    if not form.is_valid():
+        return _render_admission(request, _admission(request, pk), status=400, attending_form=form)
+    with transaction.atomic():
+        locked = Admission.objects.select_for_update().get(pk=admission.pk)
+        if locked.discharged_at:
+            return HttpResponseBadRequest("This patient is discharged; the attending doctor no longer changes.")
+        if locked.doctor_id != form.cleaned_data["doctor"].pk:
+            locked.doctor = form.cleaned_data["doctor"]
+            locked.save(update_fields=["doctor"])
+            AuditEvent.record(request, "ipd.admission.attending", locked)
+    return redirect("admission_detail", admission.pk)
 
 
 @require_perm("consultation.view")

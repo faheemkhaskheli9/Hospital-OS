@@ -15,6 +15,7 @@ urlpatterns = [
     path("medications/allergy-review/", views.allergy_review, name="allergy_review"),
     path("medications/<int:pk>/stop/", views.medication_stop, name="medication_stop"),
     path("medications/<int:pk>/administer/", views.medication_administer, name="medication_administer"),
+    path("admissions/<int:pk>/attending/", views.admission_attending, name="admission_attending"),
     path("admissions/<int:pk>/discharge/", views.admission_discharge, name="admission_discharge"),
     path("admissions/<int:pk>/summary/", views.discharge_summary, name="discharge_summary"),
 ]

@@ -215,6 +215,43 @@ class AdmissionTests(TestCase):
         self.assertRedirects(self.admit(self.p1, self.bed1), reverse("ipd_board"))
         self.assertEqual(self.p1.admissions.count(), 2)
 
+    def test_only_attending_doctor_discharges_unless_covering(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        doc2 = self.member("doc2", self.a, Role.DOCTOR)
+        discharge = reverse("admission_discharge", args=[stay.pk])
+        data = {"outcome": "recovered", "final_diagnosis": "Typhoid"}
+
+        self.client.force_login(doc2.user)
+        self.assertContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "I am covering for the attending doctor")
+        self.assertContains(self.client.post(discharge, data), "Only the attending doctor discharges", status_code=400)
+        stay.refresh_from_db()
+        self.assertIsNone(stay.discharged_at)
+
+        # hand the stay to doc2: now they discharge without the tick
+        attending = reverse("admission_attending", args=[stay.pk])
+        self.assertEqual(self.client.post(attending, {"doctor": self.b_doc.pk}).status_code, 400)  # another hospital's
+        self.assertEqual(self.client.post(attending, {"doctor": self.nurse.pk}).status_code, 400)  # not a doctor
+        self.assertRedirects(self.client.post(attending, {"doctor": doc2.pk}), reverse("admission_detail", args=[stay.pk]))
+        self.client.post(attending, {"doctor": doc2.pk})  # no change, no second event
+        stay.refresh_from_db()
+        self.assertEqual(stay.doctor, doc2)
+        self.assertEqual(AuditEvent.objects.filter(action="ipd.admission.attending", object_id=str(stay.pk)).count(), 1)
+        self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "I am covering for the attending doctor")
+
+        # the first doctor is now the one covering
+        self.client.force_login(self.doc.user)
+        self.assertEqual(self.client.post(discharge, data).status_code, 400)
+        self.assertRedirects(self.client.post(discharge, {**data, "covering": "on"}), reverse("discharge_summary", args=[stay.pk]))
+        stay.refresh_from_db()
+        self.assertEqual(stay.discharged_by, self.doc.user)
+        self.assertTrue(AuditEvent.objects.filter(action="ipd.admission.discharge_covering", object_id=str(stay.pk)).exists())
+        self.assertEqual(self.client.post(attending, {"doctor": self.doc.pk}).status_code, 400)  # discharged
+
+        self.client.force_login(self.nurse.user)
+        self.assertEqual(self.client.post(attending, {"doctor": self.doc.pk}).status_code, 403)
+
     def test_roles_scope_and_frozen_records(self):
         self.client.force_login(self.rec.user)
         self.admit(self.p1, self.bed1)

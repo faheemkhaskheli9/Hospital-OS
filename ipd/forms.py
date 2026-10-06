@@ -84,6 +84,14 @@ def free_beds(hospital):
     ).exclude(pk__in=Admission.objects.filter(discharged_at__isnull=True).values("bed"))
 
 
+def _doctor_choices(field, hospital):
+    """The hospital's active doctors, by name, so a forged id is "not a valid choice"."""
+    field.queryset = Membership.objects.select_related("user").filter(
+        hospital=hospital, role=Membership.Role.DOCTOR, is_active=True,
+    ).order_by("user__username")
+    field.label_from_instance = lambda m: m.user.get_full_name() or m.user.get_username()
+
+
 class AdmissionForm(forms.ModelForm):
     class Meta:
         model = Admission
@@ -92,10 +100,18 @@ class AdmissionForm(forms.ModelForm):
     def __init__(self, *args, hospital, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["bed"].queryset = free_beds(hospital)
-        self.fields["doctor"].queryset = Membership.objects.select_related("user").filter(
-            hospital=hospital, role=Membership.Role.DOCTOR, is_active=True,
-        ).order_by("user__username")
-        self.fields["doctor"].label_from_instance = lambda m: m.user.get_full_name() or m.user.get_username()
+        _doctor_choices(self.fields["doctor"], hospital)
+
+
+class AttendingForm(forms.ModelForm):
+    class Meta:
+        model = Admission
+        fields = ["doctor"]
+        labels = {"doctor": "New attending doctor"}
+
+    def __init__(self, *args, hospital, **kwargs):
+        super().__init__(*args, **kwargs)
+        _doctor_choices(self.fields["doctor"], hospital)
 
 
 class TransferForm(forms.Form):
@@ -146,7 +162,12 @@ class DischargeForm(forms.ModelForm):
         model = Admission
         fields = ["outcome", "final_diagnosis", "hospital_course", "discharge_medications", "follow_up"]
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, covering=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["outcome"].required = True
         self.fields["final_diagnosis"].required = True
+        if covering:  # not the attending doctor: say so, on the record
+            self.fields["covering"] = forms.BooleanField(
+                label="I am covering for the attending doctor and discharge this patient on their behalf",
+                error_messages={"required": "Only the attending doctor discharges; tick the box if you are covering for them."},
+            )

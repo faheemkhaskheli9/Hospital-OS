@@ -19,6 +19,14 @@
   {% empty %}<li>None.</li>{% endfor %}
 </ul>
 
+{% if attending_form %}
+  <h2>Attending doctor</h2>
+  <form method="post" action="{% url 'admission_attending' a.pk %}">{% csrf_token %}
+    {{ attending_form.as_p }}
+    <button>Change attending doctor</button>
+  </form>
+{% endif %}
+
 {% if transfer_form %}
   <h2>Transfer</h2>
   <form method="post" action="{% url 'admission_transfer' a.pk %}">{% csrf_token %}

@@ -63,7 +63,8 @@ class Bed(models.Model):
 
 class Admission(models.Model):
     """One inpatient stay. `bed` is the current bed (moves are kept in `Transfer`); open while
-    `discharged_at` is empty. Never deleted, and only the bed and discharge fields change after admission."""
+    `discharged_at` is empty. Never deleted, and only the bed, attending doctor and discharge fields change
+    after admission."""
 
     class Outcome(models.TextChoices):
         RECOVERED = "recovered", "Recovered / improved"
@@ -101,8 +102,8 @@ class Admission(models.Model):
 
     def save(self, *args, **kwargs):
         fields = kwargs.get("update_fields")
-        if self.pk is not None and not (fields and set(fields) <= {"bed", *self.DISCHARGE_FIELDS}):
-            raise ValueError("An admission only changes its bed (transfer) or its discharge fields.")
+        if self.pk is not None and not (fields and set(fields) <= {"bed", "doctor", *self.DISCHARGE_FIELDS}):
+            raise ValueError("An admission only changes its bed (transfer), attending doctor or discharge fields.")
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
