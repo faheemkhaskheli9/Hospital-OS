@@ -14,7 +14,7 @@ from opd.models import Department, DoctorSchedule, Prescription, PrescriptionIte
 from patients.models import Patient
 from pharmacy.models import Batch, Medicine, StockMovement
 
-from .models import Charge, Invoice, Payment, Service, bed_nights
+from .models import Charge, CreditNote, Invoice, Payment, Service, bed_nights
 
 User = get_user_model()
 Role = Membership.Role
@@ -184,6 +184,53 @@ class BillingTests(TestCase):
         self.client.post(reverse("visit_status", args=[visit.pk]), {"status": "cancelled"})
         self.assertEqual(self.client.get(reverse("billing_account", args=["visit", visit.pk])).context["credit"], Decimal("1500"))
         self.assertContains(self.client.get(reverse("billing_invoice", args=[invoice.pk])), "Cancelled after invoicing")
+
+    def test_void_invoice_with_credit_note_and_reissue(self):
+        visit = self.book()  # 1500 consultation
+        account = reverse("billing_account", args=["visit", visit.pk])
+        cash = self.member("cash", self.a, Role.BILLING).user
+        self.client.force_login(cash)
+        self.client.post(reverse("billing_invoice_issue", args=["visit", visit.pk]))
+        invoice = Invoice.objects.get()
+        void = reverse("billing_invoice_void", args=[invoice.pk])
+        # a discount after invoicing would otherwise become its own negative invoice
+        self.client.post(reverse("billing_discount_add", args=["visit", visit.pk]), {"discount-amount": "500", "discount-reason": "Welfare"})
+        self.assertContains(self.client.get(reverse("billing_invoice", args=[invoice.pk])), "Void with a credit note")
+
+        self.client.force_login(self.rec.user)  # reception issues invoices but does not void them
+        self.assertNotContains(self.client.get(reverse("billing_invoice", args=[invoice.pk])), "Void with a credit note")
+        self.assertEqual(self.client.post(void, {"reason": "Wrong"}).status_code, 403)
+        self.client.force_login(cash)
+        self.assertEqual(self.client.post(void, {"reason": "  "}).status_code, 400)
+        balance = self.client.get(account).context["balance"]
+        self.assertRedirects(self.client.post(void, {"reason": "Discount given after issue"}), reverse("billing_invoice", args=[invoice.pk]))
+        note = CreditNote.objects.get()
+        self.assertEqual((note.number, note.invoice, note.issued_by, note.reason), (1, invoice, cash, "Discount given after issue"))
+        self.assertEqual(note.lines, [{"item": f"OPD consultation · {visit.charges.get(source='consultation').description}",
+                                       "quantity": 1, "unit_price": "1500.00", "amount": "1500.00", "cancelled": False}])
+        self.assertEqual(self.client.get(account).context["balance"], balance)  # voiding moves no money
+        self.assertEqual(self.client.post(void, {"reason": "Again"}).status_code, 400)  # one credit note per invoice
+        self.assertTrue(AuditEvent.objects.filter(action="billing.credit_note.issue", object_id=str(note.pk)).exists())
+
+        # the voided invoice keeps its lines; the charges are free to be invoiced again, with the discount
+        page = self.client.get(reverse("billing_invoice", args=[invoice.pk]))
+        self.assertContains(page, "VOID")
+        self.assertContains(page, "Voided by credit note #1")
+        self.assertContains(page, "1500.00")
+        self.assertNotContains(page, "Void with a credit note")
+        self.assertContains(self.client.get(account), "void — credit note #1")
+        self.client.post(reverse("billing_invoice_issue", args=["visit", visit.pk]))
+        reissued = Invoice.objects.get(number=2)
+        self.assertEqual((reissued.total, reissued.charges.count()), (Decimal("1000"), 2))
+        self.assertContains(self.client.get(reverse("billing_invoice", args=[invoice.pk])), "1500.00")  # still the old lines
+
+        # another hospital's invoice is not found; credit notes cannot be edited or deleted
+        self.client.force_login(self.member("bcash", self.b, Role.BILLING).user)
+        self.assertEqual(self.client.post(void, {"reason": "x"}).status_code, 404)
+        with self.assertRaises(ValueError):
+            note.save()
+        with self.assertRaises(ValueError):
+            note.delete()
 
     def test_payment_receipt_printable_audited_and_tenant_scoped(self):
         visit = self.book()

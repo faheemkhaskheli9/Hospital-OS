@@ -17,7 +17,7 @@ from opd.models import Department, Visit
 from patients.models import Patient
 from pharmacy.models import Medicine
 
-from .models import Charge, Invoice, Payment, Service, cancel_charges, is_open_stay, next_number, statement
+from .models import Charge, CreditNote, Invoice, Payment, Service, cancel_charges, is_open_stay, next_number, statement
 
 # tariff kind -> (catalogue model, price field, heading)
 TARIFFS = {
@@ -162,7 +162,7 @@ def _render_account(request, kind, owner, status=200, **forms_):
     st = statement(owner)
     return render(request, "billing/account.html", {
         **st, "kind": kind, "owner": owner, "patient": owner.patient, "open_stay": is_open_stay(owner),
-        "invoices": owner.invoices.all(), "form": forms_.get("form") or PaymentForm(owner=owner),
+        "invoices": owner.invoices.select_related("credit_note"), "form": forms_.get("form") or PaymentForm(owner=owner),
         "service_form": forms_.get("service_form") or ServiceChargeForm(
             hospital=request.hospital, can_price=has_perm(request.membership, "billing.adjust")), "discount_form": forms_.get("discount_form") or DiscountForm(),
         "can_collect": has_perm(request.membership, "billing.collect"),
@@ -274,22 +274,50 @@ def invoice_issue(request, kind, pk):
             return HttpResponseBadRequest("Nothing to invoice.")
         invoice = Invoice.objects.create(hospital=request.hospital, number=next_number(Invoice, request.hospital), patient_id=owner.patient_id, total=sum(c.amount for c in charges),
                                          issued_by=request.user, **{kind: owner})
-        # ponytail: queryset update skips Charge.save's guard; it only ever writes `invoice`, once
+        # ponytail: queryset update skips Charge.save's guard; it only ever writes `invoice` (set here, cleared by invoice_void)
         Charge.objects.filter(pk__in=[c.pk for c in charges]).update(invoice=invoice)
         AuditEvent.record(request, "billing.invoice.issue", invoice)
     return redirect("billing_invoice", invoice.pk)
 
 
+@require_perm("billing.adjust")
+@require_POST
+def invoice_void(request, pk):
+    """Void an invoice with a numbered credit note. Its charges become uninvoiced again, so the next
+    "Issue invoice" bills what is live now (write-offs and later discounts included) on one invoice."""
+    reason = request.POST.get("reason", "").strip()[:200]
+    if not reason:
+        return HttpResponseBadRequest("A reason is required.")
+    invoice = get_object_or_404(Invoice, pk=pk, hospital=request.hospital)
+    with transaction.atomic():  # the account lock orders this against issuing and charging on the same account
+        _locked_owner(request, "visit" if invoice.visit_id else "admission", invoice.visit_id or invoice.admission_id)
+        if CreditNote.objects.filter(invoice=invoice).exists():
+            return HttpResponseBadRequest("This invoice is already void.")
+        charges = list(invoice.charges.all())
+        note = CreditNote.objects.create(
+            hospital=request.hospital, number=next_number(CreditNote, request.hospital), invoice=invoice, reason=reason,
+            issued_by=request.user, lines=[{"item": f"{c.get_source_display()} · {c.description}", "quantity": c.quantity,
+                                            "unit_price": str(c.unit_price), "amount": str(c.amount),
+                                            "cancelled": bool(c.cancelled_at)} for c in charges])
+        Charge.objects.filter(pk__in=[c.pk for c in charges]).update(invoice=None)
+        AuditEvent.record(request, "billing.credit_note.issue", note)
+    return redirect("billing_invoice", invoice.pk)
+
+
 @require_perm("billing.view")
 def invoice_detail(request, pk):
-    """Printable invoice, with the account's payments and balance as of now."""
-    invoice = get_object_or_404(Invoice.objects.select_related("patient", "visit__schedule__department", "admission", "issued_by"),
-                                pk=pk, hospital=request.hospital)
+    """Printable invoice, with the account's payments and balance as of now. A voided one shows its
+    credit note and the lines as they were when voided."""
+    invoice = get_object_or_404(Invoice.objects.select_related("patient", "visit__schedule__department", "admission", "issued_by",
+                                                               "credit_note__issued_by"), pk=pk, hospital=request.hospital)
     owner = invoice.visit or invoice.admission
     st = statement(owner)
+    note = getattr(invoice, "credit_note", None)
     AuditEvent.record(request, "billing.invoice.view", invoice)
     return render(request, "billing/invoice.html", {
-        "invoice": invoice, "patient": invoice.patient, "owner": owner, "lines": invoice.charges.select_related("cancelled_by"),
+        "invoice": invoice, "patient": invoice.patient, "owner": owner, "credit_note": note,
+        "lines": None if note else invoice.charges.select_related("cancelled_by"),
+        "can_void": not note and has_perm(request.membership, "billing.adjust"),
         "payments": st["payments"], "paid": st["paid"], "balance": st["balance"], "credit": st["credit"],
     })
 

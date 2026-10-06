@@ -237,7 +237,7 @@ class RowLevelSecurityTests(TestCase):
             m._meta.db_table for m in apps.get_models()
             if m is not Membership and any(f.name == "hospital" and f.is_relation for f in m._meta.fields)
         }
-        covered = [*rls_migration.TENANT_TABLES, *(table for name in ("0004_rls_medication", "0005_rls_doctor_leave", "0006_rls_service", "0007_rls_allergy")
+        covered = [*rls_migration.TENANT_TABLES, *(table for name in ("0004_rls_medication", "0005_rls_doctor_leave", "0006_rls_service", "0007_rls_allergy", "0009_rls_credit_note")
                                                     for table in import_module(f"hospitals.migrations.{name}").TENANT_TABLES)]
         self.assertEqual(tenant_tables, set(covered))
         self.assertEqual(len(covered), len(tenant_tables))  # no table given the policy twice

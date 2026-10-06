@@ -6,6 +6,7 @@ urlpatterns = [
     path("tariffs/", views.tariffs, name="billing_tariffs"),
     path("patients/<int:patient_pk>/charges/", views.patient_charges, name="patient_charges"),
     path("invoices/<int:pk>/", views.invoice_detail, name="billing_invoice"),
+    path("invoices/<int:pk>/void/", views.invoice_void, name="billing_invoice_void"),
     path("payments/<int:pk>/receipt/", views.payment_receipt, name="billing_receipt"),
     path("cash/",views.cash_report, name="billing_cash_report"),
     path("charges/<int:pk>/cancel/", views.charge_cancel, name="billing_charge_cancel"),

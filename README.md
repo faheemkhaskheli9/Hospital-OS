@@ -69,7 +69,9 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   staff see a patient's charges from the patient page, open each visit's or
   admission's bill, take payments (deposits while a patient is admitted,
   refunds of any credit once the bill is final) and issue numbered, printable
-  invoices. An open admission shows a running bill with bed nights to date.
+  invoices; admins and billing officers void a wrong invoice with a numbered
+  credit note and re-issue it. An open admission shows a running bill with
+  bed nights to date.
   Reception and billing staff add service charges priced by hand (registration
   fee, procedures); admins and billing officers give discounts and write off
   charges, each with a reason. Admins and billing officers read the daily cash report at `/billing/cash/`.

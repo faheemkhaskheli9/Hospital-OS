@@ -43,7 +43,7 @@
   {% if open_stay %}(bed nights to date at today's rates; final at discharge){% endif %}</p>
 
 {% if invoices %}
-  <p>Invoices: {% for i in invoices %}<a href="{% url 'billing_invoice' i.pk %}">#{{ i.number }}</a> ({{ i.total }}){% if not forloop.last %}, {% endif %}{% endfor %}</p>
+  <p>Invoices: {% for i in invoices %}<a href="{% url 'billing_invoice' i.pk %}">#{{ i.number }}</a> ({{ i.total }}{% if i.credit_note %}, void — credit note #{{ i.credit_note.number }}{% endif %}){% if not forloop.last %}, {% endif %}{% endfor %}</p>
 {% endif %}
 
 {% if can_collect %}

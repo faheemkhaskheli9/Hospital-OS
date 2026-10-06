@@ -12,20 +12,36 @@
   </style>
 </head>
 <body>
-  <h1>{{ request.hospital.name }} · Invoice #{{ invoice.number }}</h1>
+  <h1>{{ request.hospital.name }} · Invoice #{{ invoice.number }}{% if credit_note %} · <span style="color:#b00020">VOID</span>{% endif %}</h1>
+  {% if credit_note %}
+    <p role="alert" style="color:#b00020"><strong>Voided by credit note #{{ credit_note.number }}</strong>
+      ({{ credit_note.issued_at|date:"d M Y H:i" }} by {{ credit_note.issued_by|default:"—" }}): {{ credit_note.reason }}.
+      Credit note total {{ request.hospital.currency }} −{{ invoice.total }}; the charges below were released to be invoiced again.</p>
+  {% endif %}
   <p><strong>{{ patient.full_name }}</strong> · MRN {{ patient.mrn }}</p>
   <p>Issued {{ invoice.issued_at|date:"d M Y H:i" }} by {{ invoice.issued_by|default:"—" }} ·
     {% if invoice.visit %}OPD {{ owner.date }}, {{ owner.schedule.department }}, token {{ owner.token }}{% else %}Inpatient stay {{ owner.admitted_at|date:"d M Y" }} – {{ owner.discharged_at|date:"d M Y" }}{% endif %}</p>
   <table>
     <tr><th>Item</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr>
-    {% for c in lines %}
+    {% if credit_note %}{% for c in credit_note.lines %}
+      <tr{% if c.cancelled %} class="muted"{% endif %}>
+        <td>{{ c.item }}{% if c.cancelled %}<br>Cancelled before voiding{% endif %}</td>
+        <td>{{ c.quantity }}</td><td>{{ c.unit_price }}</td><td>{{ c.amount }}</td>
+      </tr>
+    {% endfor %}{% else %}{% for c in lines %}
       <tr{% if c.cancelled_at %} class="muted"{% endif %}>
         <td>{{ c.get_source_display }} · {{ c.description }}{% if c.cancelled_at %}<br>Cancelled after invoicing ({{ c.cancelled_at|date:"d M Y" }}): {{ c.cancel_reason }} — credited to the account{% endif %}</td>
         <td>{{ c.quantity }}</td><td>{{ c.unit_price }}</td><td>{{ c.amount }}</td>
       </tr>
-    {% endfor %}
+    {% endfor %}{% endif %}
     <tr><th colspan="3">Invoice total</th><th>{{ request.hospital.currency }} {{ invoice.total }}</th></tr>
   </table>
+  {% if can_void %}
+    <form class="no-print" method="post" action="{% url 'billing_invoice_void' invoice.pk %}">{% csrf_token %}
+      <input name="reason" placeholder="Reason for voiding" required maxlength="200">
+      <button>Void with a credit note</button>
+    </form>
+  {% endif %}
   <h2>Payments on this {% if invoice.visit %}visit{% else %}stay{% endif %}</h2>
   <table>
     {% for p in payments %}

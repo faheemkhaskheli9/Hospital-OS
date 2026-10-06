@@ -189,6 +189,24 @@ class Invoice(AppendOnly):
         ]
 
 
+class CreditNote(AppendOnly):
+    """Voids one invoice. The invoice's charges are released to be invoiced again (corrected), so the
+    credit note keeps a frozen copy of the lines it reversed. The account balance never depended on
+    invoices, so voiding moves no money."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="credit_notes")
+    number = models.PositiveIntegerField()
+    invoice = models.OneToOneField(Invoice, on_delete=models.PROTECT, related_name="credit_note")
+    reason = models.CharField(max_length=200)
+    lines = models.JSONField()  # [{"item", "quantity", "unit_price", "amount", "cancelled"}] as on the invoice
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    issued_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["number"]
+        constraints = [models.UniqueConstraint(fields=["hospital", "number"], name="credit_note_number_unique_per_hospital")]
+
+
 class Payment(AppendOnly):
     """Money in (payment, or deposit while a stay is open) or out (refund) on one visit or admission.
     `amount` is always positive; `signed` gives the cash direction. A mistake is put right by a refund."""
