@@ -1,3 +1,6 @@
+from collections import Counter
+from datetime import timedelta
+
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Max
@@ -28,7 +31,11 @@ def visit_book(request, patient_pk):
     replaces = request.GET.get("replaces")
     replaces = get_object_or_404(Visit.objects.select_related("schedule__doctor__user"), pk=replaces,
                                  patient=patient, status=Visit.Status.WAITING) if replaces else None
-    form = VisitForm(request.POST or None, hospital=request.hospital, patient=patient)
+    # a suggestion link pre-fills sitting, date and kind; a rebook keeps the old visit's kind
+    initial = {k: request.GET[k] for k in ("schedule", "date", "kind") if request.GET.get(k)}
+    if replaces:
+        initial.setdefault("kind", replaces.kind)
+    form = VisitForm(request.POST or None, hospital=request.hospital, patient=patient, initial=initial)
     if form.is_bound and form.is_valid():
         with transaction.atomic():
             if replaces:
@@ -55,8 +62,39 @@ def visit_book(request, patient_pk):
                     cancel_charges(replaces.charges.filter(source="consultation"), request.user,
                                    f"Rebooked to token {visit.token} on {visit.date:%d %b %Y}")
                     AuditEvent.record(request, "opd.visit.cancelled", replaces)
+                    return redirect(reverse("opd_queue") + "?rebook=1")  # back to the call list
                 return redirect("opd_queue")
-    return render(request, "opd/book.html", {"form": form, "patient": patient, "replaces": replaces})
+    suggestions = open_sittings(replaces) if replaces else []
+    return render(request, "opd/book.html", {"form": form, "patient": patient, "replaces": replaces,
+                                             "suggestions": suggestions})
+
+
+def open_sittings(visit, days=28, limit=5):
+    """Rebook suggestions: the next sittings of the visit's department, from today for `days` days,
+    that are not on leave and still have appointment slots. [(schedule, date, free slots, kind)];
+    kind is the visit's own unless it was a walk-in moved to a later day (walk-ins are same-day)."""
+    today, now = timezone.localdate(), timezone.localtime().time()
+    end = today + timedelta(days=days)
+    schedules = list(DoctorSchedule.objects.select_related("doctor__user").filter(
+        hospital=visit.hospital_id, department=visit.schedule.department_id, doctor__is_active=True, department__is_active=True,
+    ))
+    leaves = list(DoctorLeave.objects.filter(hospital=visit.hospital_id, start_date__lte=end, end_date__gte=today))
+    booked = Counter(Visit.objects.filter(schedule__in=schedules, date__range=(today, end), kind=Visit.Kind.APPOINTMENT)
+                     .exclude(status=Visit.Status.CANCELLED).values_list("schedule_id", "date"))
+    found = []
+    for day in (today + timedelta(days=n) for n in range(days + 1)):
+        for s in sorted((s for s in schedules if s.weekday == day.weekday()), key=lambda s: s.start_time):
+            if day == today and s.end_time <= now:
+                continue
+            if any(lv.start_date <= day <= lv.end_date and lv.doctor_id in (None, s.doctor_id) for lv in leaves):
+                continue
+            free = s.capacity - booked[(s.pk, day)]
+            if free > 0:
+                kind = visit.kind if day == today else Visit.Kind.APPOINTMENT
+                found.append((s, day, free, kind))
+                if len(found) == limit:
+                    return found
+    return found
 
 
 @require_perm("opd.queue")

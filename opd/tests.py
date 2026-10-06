@@ -249,7 +249,7 @@ class VisitTests(TestCase):
         self.assertContains(self.client.get(url), "Rebooking")
         # booking the new visit cancels the old one and its consultation charge
         self.assertRedirects(self.client.post(url, {"schedule": self.s2.pk, "date": self.today.isoformat(), "kind": "walk_in"}),
-                             reverse("opd_queue"))
+                             reverse("opd_queue") + "?rebook=1")
         old.refresh_from_db()
         new = Visit.objects.get(patient=self.p1, schedule=self.s2)
         self.assertEqual((old.status, new.status, new.token), ("cancelled", "waiting", 2))
@@ -296,6 +296,36 @@ class VisitTests(TestCase):
         self.assertContains(self.client.get(url), "Doctor off — rebook", count=1)
         self.client.force_login(self.doc2.user)
         self.assertContains(self.client.get(url), "No visits to rebook.")
+
+    def test_rebook_keeps_kind_and_suggests_open_sittings(self):
+        week, week2, week3 = (self.today + timedelta(days=d) for d in (7, 14, 21))
+        self.client.force_login(self.rec.user)
+        self.book(self.p1, "appointment", date=week)
+        self.book(self.p2)  # walk-in today
+        DoctorLeave.objects.create(hospital=self.a, doctor=self.doc, start_date=self.today, end_date=week, reason="Hajj")
+        DoctorLeave.objects.create(hospital=self.a, start_date=week3, end_date=week3, reason="Holiday")
+        for token in range(1, 5):  # fill drA2's 4 slots two weeks out
+            Visit.objects.create(hospital=self.a, patient=self.p3, schedule=self.s2, date=week2, token=token, kind="appointment")
+        old = Visit.objects.get(patient=self.p1)
+        page = self.client.get(reverse("visit_book", args=[self.p1.pk]) + f"?replaces={old.pk}")
+        link = "?replaces={}&amp;schedule={}&amp;date={:%Y-%m-%d}&amp;kind=appointment"
+        self.assertContains(page, '<option value="appointment" selected>')  # the old kind
+        self.assertContains(page, link.format(old.pk, self.s2.pk, week))  # drA2 is in
+        self.assertContains(page, "4 slots free")
+        self.assertNotContains(page, f"schedule={self.s.pk}&amp;date={week:%Y-%m-%d}")  # drA is on leave
+        self.assertNotContains(page, f"schedule={self.s2.pk}&amp;date={week2:%Y-%m-%d}")  # full
+        self.assertContains(page, link.format(old.pk, self.s.pk, week2))  # drA is back
+        self.assertNotContains(page, f"date={week3:%Y-%m-%d}")  # holiday
+        # a suggestion link pre-fills the form; a walk-in moved to a later day becomes an appointment
+        filled = self.client.get(reverse("visit_book", args=[self.p1.pk]) + link.format(old.pk, self.s.pk, week2).replace("&amp;", "&"))
+        self.assertContains(filled, f'value="{week2:%Y-%m-%d}"')
+        walk_in = Visit.objects.get(patient=self.p2)
+        self.assertContains(self.client.get(reverse("visit_book", args=[self.p2.pk]) + f"?replaces={walk_in.pk}"),
+                            link.format(walk_in.pk, self.s2.pk, week))
+        # booking returns to the rebook list
+        response = self.client.post(reverse("visit_book", args=[self.p1.pk]) + f"?replaces={old.pk}",
+                                    {"schedule": self.s.pk, "date": week2.isoformat(), "kind": "appointment"})
+        self.assertRedirects(response, reverse("opd_queue") + "?rebook=1")
 
 
 class ConsultationTests(TestCase):
