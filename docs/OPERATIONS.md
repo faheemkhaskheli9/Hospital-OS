@@ -19,8 +19,10 @@ python manage.py onboard_hospital "City General Hospital" CGH cityadmin [--curre
   only admins and billing officers can bill a hand-priced "Other" service.
 - **Allergy re-check window**: an outpatient's "no known allergies" older than
   `allergy_recheck_months` (default 12; `0` = never) is asked again before
-  prescribing. Agree it with the hospital's clinical lead and set it on the
-  hospital in Django `/admin/`.
+  prescribing. Agree it with the hospital's clinical lead; the hospital admin
+  sets it at `/settings/` (0–120 months, audited). The currency is set there
+  too, until the first charge is posted; after that it is locked, because it
+  is only a label on amounts already billed.
 
 ## Database roles (row-level security)
 Tenant tables have PostgreSQL row-level security (hospitals migration `0003`):

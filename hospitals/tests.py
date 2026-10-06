@@ -86,6 +86,38 @@ class StaffManagementTests(TestCase):
         self.b_staff.refresh_from_db()
         self.assertEqual((own.role, self.b_staff.role), (Role.ADMIN, Role.NURSE))
 
+    def test_admin_edits_own_hospital_settings_and_currency_locks_after_charges(self):
+        from billing.models import Charge
+        from opd.models import Department, DoctorSchedule, Visit
+
+        url = reverse("hospital_settings")
+        self.client.force_login(self.rec)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(url), "Re-ask allergies after")
+        for bad in ({"currency": "RUPEE", "allergy_recheck_months": 6}, {"currency": "USD", "allergy_recheck_months": -1},
+                    {"currency": "USD", "allergy_recheck_months": 121}):
+            self.assertEqual(self.client.post(url, bad).status_code, 200)  # re-shown with errors
+        self.assertRedirects(self.client.post(url, {"currency": "usd", "allergy_recheck_months": 6}), url)
+        self.a.refresh_from_db()
+        self.b.refresh_from_db()
+        self.assertEqual((self.a.currency, self.a.allergy_recheck_months), ("USD", 6))
+        self.assertEqual((self.b.currency, self.b.allergy_recheck_months), ("PKR", 12))  # other hospital untouched
+        self.client.post(url, {"currency": "USD", "allergy_recheck_months": 6})  # no change, no event
+        self.assertEqual(AuditEvent.objects.filter(hospital=self.a, action="hospital.settings.update").count(), 1)
+
+        doc = Membership.objects.get(user=self.member("doc", self.a, Role.DOCTOR))
+        sitting = DoctorSchedule.objects.create(
+            hospital=self.a, doctor=doc, department=Department.objects.create(hospital=self.a, name="Medicine"),
+            weekday=0, start_time="09:00", end_time="12:00")
+        p = Patient.objects.create(hospital=self.a, mrn="A-000001", full_name="Ali", sex="M")
+        visit = Visit.objects.create(hospital=self.a, patient=p, schedule=sitting, date=timezone.localdate(), token=1, kind="walk_in")
+        Charge.objects.create(hospital=self.a, patient=p, visit=visit, source="service", description="ECG", quantity=1, unit_price=500)
+        self.assertContains(self.client.get(url), "Locked")
+        self.client.post(url, {"currency": "EUR", "allergy_recheck_months": 0})
+        self.a.refresh_from_db()
+        self.assertEqual((self.a.currency, self.a.allergy_recheck_months), ("USD", 0))  # window still editable
+
     def test_audit_log_is_admin_only_tenant_scoped_filtered_and_audited(self):
         p = Patient.objects.create(hospital=self.a, mrn="A-000001", full_name="Ali", sex="M")
         other = Patient.objects.create(hospital=self.a, mrn="A-000002", full_name="Sara", sex="F")

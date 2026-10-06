@@ -16,7 +16,7 @@ from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 
-from .forms import StaffAddForm, StaffUpdateForm
+from .forms import HospitalSettingsForm, StaffAddForm, StaffUpdateForm
 from .middleware import SESSION_KEY
 from .models import AuditEvent, Membership
 from .permissions import require_perm
@@ -115,6 +115,23 @@ def staff_update(request, pk):
     form.save()
     AuditEvent.record(request, "staff.update", membership)
     return redirect("staff_list")
+
+
+@require_perm("hospital.settings")
+@require_http_methods(["GET", "POST"])
+def hospital_settings(request):
+    """The current hospital's own settings (currency, allergy re-check window)."""
+    from billing.models import Charge
+
+    hospital = request.hospital
+    locked = Charge.objects.filter(hospital=hospital).exists()
+    form = HospitalSettingsForm(request.POST or None, instance=hospital, currency_locked=locked)
+    if form.is_bound and form.is_valid():
+        if form.has_changed():
+            form.save()
+            AuditEvent.record(request, "hospital.settings.update", hospital)
+        return redirect("hospital_settings")
+    return render(request, "hospitals/settings.html", {"form": form})
 
 
 @require_perm("audit.view")

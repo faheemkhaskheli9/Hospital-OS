@@ -1,7 +1,30 @@
 from django import forms
 from django.contrib.auth import get_user_model
 
-from .models import Membership
+from .models import Hospital, Membership
+
+
+class HospitalSettingsForm(forms.ModelForm):
+    """Settings the hospital admin owns. Currency is only a label on amounts, so it locks once
+    anything has been charged: changing it then would relabel every earlier bill and invoice."""
+
+    currency = forms.RegexField(regex=r"^[A-Za-z]{3}$", error_messages={"invalid": "Use a 3-letter ISO code, e.g. PKR."})
+    allergy_recheck_months = forms.IntegerField(
+        min_value=0, max_value=120, label="Re-ask allergies after (months)",
+        help_text='Outpatients are asked again when "no known allergies" is older than this; 0 = never.')
+
+    class Meta:
+        model = Hospital
+        fields = ["currency", "allergy_recheck_months"]
+
+    def __init__(self, *args, currency_locked=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if currency_locked:
+            self.fields["currency"].disabled = True
+            self.fields["currency"].help_text = "Locked: charges have been posted in this currency."
+
+    def clean_currency(self):
+        return self.cleaned_data["currency"].upper()
 
 
 class StaffAddForm(forms.Form):

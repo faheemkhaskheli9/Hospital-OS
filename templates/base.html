@@ -20,7 +20,7 @@
     {% if user.is_authenticated %}
       <span>
         {{ user.get_username }}{% if request.membership %} ({{ request.membership.get_role_display }}){% endif %}
-        {% if request.membership.role == "admin" %}· <a href="{% url 'staff_list' %}">Staff</a> · <a href="{% url 'opd_setup' %}">OPD setup</a> · <a href="{% url 'ipd_setup' %}">IPD setup</a> · <a href="{% url 'lab_setup' %}">Lab setup</a> · <a href="{% url 'billing_tariffs' %}">Tariffs</a> · <a href="{% url 'audit_log' %}">Audit log</a>{% endif %}
+        {% if request.membership.role == "admin" %}· <a href="{% url 'staff_list' %}">Staff</a> · <a href="{% url 'opd_setup' %}">OPD setup</a> · <a href="{% url 'ipd_setup' %}">IPD setup</a> · <a href="{% url 'lab_setup' %}">Lab setup</a> · <a href="{% url 'billing_tariffs' %}">Tariffs</a> · <a href="{% url 'audit_log' %}">Audit log</a> · <a href="{% url 'hospital_settings' %}">Settings</a>{% endif %}
         {% if request.membership.role in "admin receptionist doctor nurse" %}· <a href="{% url 'opd_queue' %}">OPD queue</a> · <a href="{% url 'ipd_board' %}">Bed board</a>{% endif %}
         {% if request.membership.role == "doctor" %}· <a href="{% url 'opd_my_leave' %}">My leave</a>{% endif %}
         {% if request.membership.role in "nurse lab_tech" %}· <a href="{% url 'lab_worklist' %}">Lab worklist</a>{% endif %}
