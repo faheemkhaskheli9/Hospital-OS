@@ -152,6 +152,22 @@ def visit_status(request, pk):
     return redirect("opd_queue")
 
 
+@require_perm("opd.consult")
+@require_POST
+def visit_call(request, pk):
+    """The sitting's doctor calls a waiting token in today; reception's queue shows it "in consultation"."""
+    with transaction.atomic():
+        visit = get_object_or_404(Visit.objects.select_for_update(of=("self",)).select_related("schedule"), pk=pk, hospital=request.hospital)
+        if visit.schedule.doctor_id != request.membership.pk:
+            raise PermissionDenied
+        if visit.status != Visit.Status.WAITING or visit.called_at or visit.date != timezone.localdate():
+            return HttpResponseBadRequest("Only today's waiting, uncalled visit can be called in.")
+        visit.called_at = timezone.now()
+        visit.save(update_fields=["called_at"])
+        AuditEvent.record(request, "opd.visit.call", visit)
+    return redirect("opd_queue")
+
+
 @require_perm("consultation.view")
 @require_http_methods(["GET", "POST"])
 def consultation(request, pk):

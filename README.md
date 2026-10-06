@@ -28,7 +28,8 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   remove their own leave at `/opd/my-leave/`.
 - Reception books appointments or issues walk-in tokens from the patient page;
   `/opd/queue/` shows today's queue (doctors see their own sittings) and marks
-  visits seen or cancelled.
+  visits seen or cancelled; a doctor calls a token in and everyone sees it as
+  "In consultation".
 - Doctors record the consultation (vitals, complaint, diagnosis, notes) for
   their own visits; doctors and nurses can read it. Entries are append-only: a
   correction is a new entry with a reason, and the earlier one stays visible.

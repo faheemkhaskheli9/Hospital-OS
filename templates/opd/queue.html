@@ -18,9 +18,10 @@
       <td><a href="{% url 'patient_detail' v.patient.pk %}">{{ v.patient.mrn }}</a> {{ v.patient.full_name }}</td>
       {% if rebook %}<td>{{ v.patient.phone|default:"—" }}</td>{% endif %}
       <td>{{ v.get_kind_display }}</td>
-      <td>{{ v.get_status_display }}{% if v.leave %}<br><strong style="color:#b00">Doctor off — rebook</strong> <small>{{ v.leave }}</small>{% if can_book %} · <a href="{% url 'visit_book' v.patient.pk %}?replaces={{ v.pk }}">Rebook</a>{% endif %}{% endif %}</td>
+      <td>{% if v.status == "waiting" and v.called_at %}<strong>In consultation</strong> <small>called {{ v.called_at|time:"H:i" }}</small>{% else %}{{ v.get_status_display }}{% endif %}{% if v.leave %}<br><strong style="color:#b00">Doctor off — rebook</strong> <small>{{ v.leave }}</small>{% if can_book %} · <a href="{% url 'visit_book' v.patient.pk %}?replaces={{ v.pk }}">Rebook</a>{% endif %}{% endif %}</td>
       <td>{% if not rebook and request.membership.role in "doctor nurse" and v.status != "cancelled" %}<a href="{% url 'consultation' v.pk %}">Consultation</a>{% endif %}
         {% if v.status == "waiting" %}
+        {% if not rebook and not v.called_at and v.schedule.doctor_id == request.membership.pk %}<form method="post" action="{% url 'visit_call' v.pk %}" style="display:inline">{% csrf_token %}<button>Call in</button></form>{% endif %}
         <form method="post" action="{% url 'visit_status' v.pk %}" style="display:inline">{% csrf_token %}{% if not rebook %}<button name="status" value="seen">Seen</button> {% endif %}<button name="status" value="cancelled">Cancel</button></form>
       {% endif %}</td>
     </tr>

@@ -177,6 +177,33 @@ class VisitTests(TestCase):
         mine.refresh_from_db()
         self.assertEqual(mine.status, "seen")
 
+    def test_doctor_calls_a_token_in_and_reception_sees_it(self):
+        self.client.force_login(self.rec.user)
+        self.book(self.p1)
+        self.book(self.p2, schedule=self.s2)
+        mine, other = Visit.objects.get(patient=self.p1), Visit.objects.get(patient=self.p2)
+        call = lambda v: self.client.post(reverse("visit_call", args=[v.pk]))
+        self.assertEqual(call(mine).status_code, 403)  # reception does not call tokens
+        self.assertNotContains(self.client.get(reverse("opd_queue")), "Call in")
+
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.get(reverse("opd_queue")), "Call in")
+        self.assertEqual(call(other).status_code, 403)  # another doctor's sitting
+        self.assertRedirects(call(mine), reverse("opd_queue"))
+        self.assertEqual(call(mine).status_code, 400)  # already called
+        mine.refresh_from_db()
+        self.assertIsNotNone(mine.called_at)
+        self.assertEqual(AuditEvent.objects.filter(action="opd.visit.call", object_id=str(mine.pk)).count(), 1)
+
+        self.client.force_login(self.rec.user)
+        page = self.client.get(reverse("opd_queue"))
+        self.assertContains(page, "In consultation", count=1)  # Pat 1 only; Pat 2 still waiting
+        self.client.force_login(self.doc.user)
+        self.client.post(reverse("visit_status", args=[mine.pk]), {"status": "seen"})
+        self.assertNotContains(self.client.get(reverse("opd_queue")), "In consultation")
+        later = Visit.objects.create(hospital=self.a, patient=self.p3, schedule=self.s, date=self.today + timedelta(days=7), token=1, kind="appointment")
+        self.assertEqual(call(later).status_code, 400)  # only today's queue
+
     def test_sitting_with_visits_cannot_be_removed(self):
         Visit.objects.create(hospital=self.a, patient=self.p1, schedule=self.s, date=self.today, token=1, kind="walk_in")
         self.client.force_login(self.member("boss", self.a, Role.ADMIN).user)

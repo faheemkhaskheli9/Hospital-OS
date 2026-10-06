@@ -125,6 +125,8 @@ class Visit(models.Model):
     token = models.PositiveIntegerField(editable=False)
     kind = models.CharField(max_length=12, choices=Kind.choices)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.WAITING)
+    # set when the doctor calls the token in; a waiting visit with it set is "in consultation"
+    called_at = models.DateTimeField(null=True, blank=True, editable=False)
     booked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     booked_at = models.DateTimeField(auto_now_add=True)
 
