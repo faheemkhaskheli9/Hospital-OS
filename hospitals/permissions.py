@@ -13,7 +13,7 @@ ROLE_PERMISSIONS = {
                  "billing.tariffs", "billing.view", "billing.report", "billing.adjust", "audit.view"},
     Role.RECEPTIONIST: {"patient.view", "patient.register", "opd.book", "opd.queue", "ipd.board", "ipd.admit", "billing.view",
                         "billing.collect"},
-    Role.DOCTOR: {"patient.view", "allergy.record", "opd.queue", "opd.consult", "opd.prescribe", "consultation.view", "ipd.board",
+    Role.DOCTOR: {"patient.view", "allergy.record", "opd.queue", "opd.own_leave", "opd.consult", "opd.prescribe", "consultation.view", "ipd.board",
                   "ipd.admit", "ipd.transfer", "ipd.discharge", "ipd.chart", "ipd.med_order", "lab.order", "lab.cancel", "lab.report", "lab.critical"},
     Role.NURSE: {"patient.view", "allergy.record", "opd.queue", "consultation.view", "ipd.board", "ipd.bed_status", "ipd.transfer",
                  "ipd.chart", "ipd.mar", "lab.collect", "lab.report", "lab.critical"},

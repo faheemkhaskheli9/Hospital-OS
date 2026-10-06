@@ -22,6 +22,7 @@
         {{ user.get_username }}{% if request.membership %} ({{ request.membership.get_role_display }}){% endif %}
         {% if request.membership.role == "admin" %}· <a href="{% url 'staff_list' %}">Staff</a> · <a href="{% url 'opd_setup' %}">OPD setup</a> · <a href="{% url 'ipd_setup' %}">IPD setup</a> · <a href="{% url 'lab_setup' %}">Lab setup</a> · <a href="{% url 'billing_tariffs' %}">Tariffs</a> · <a href="{% url 'audit_log' %}">Audit log</a>{% endif %}
         {% if request.membership.role in "admin receptionist doctor nurse" %}· <a href="{% url 'opd_queue' %}">OPD queue</a> · <a href="{% url 'ipd_board' %}">Bed board</a>{% endif %}
+        {% if request.membership.role == "doctor" %}· <a href="{% url 'opd_my_leave' %}">My leave</a>{% endif %}
         {% if request.membership.role in "nurse lab_tech" %}· <a href="{% url 'lab_worklist' %}">Lab worklist</a>{% endif %}
         {% if show_critical %}· <a href="{% url 'lab_critical' %}"{% if critical_count %} style="color:#b00020;font-weight:bold"{% endif %}>Critical results{% if critical_count %} ({{ critical_count }}){% endif %}</a>{% endif %}
         {% if show_allergy_review %}· <a href="{% url 'allergy_review' %}"{% if allergy_review_count %} style="color:#b00020;font-weight:bold"{% endif %}>Allergy review{% if allergy_review_count %} ({{ allergy_review_count }}){% endif %}</a>{% endif %}

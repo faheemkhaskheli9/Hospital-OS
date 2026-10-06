@@ -121,8 +121,13 @@ class LeaveForm(forms.ModelForm):
         widgets = {"start_date": forms.DateInput(attrs={"type": "date"}), "end_date": forms.DateInput(attrs={"type": "date"})}
         labels = {"start_date": "From", "end_date": "To (inclusive)"}
 
-    def __init__(self, *args, hospital, **kwargs):
+    def __init__(self, *args, hospital, doctor=None, **kwargs):
+        """With `doctor` (a doctor entering their own leave) the doctor is fixed and not a field."""
         super().__init__(*args, **kwargs)
+        if doctor is not None:
+            del self.fields["doctor"]
+            self.instance.doctor = doctor
+            return
         self.fields["doctor"].queryset = Membership.objects.select_related("user").filter(
             hospital=hospital, role=Membership.Role.DOCTOR, is_active=True,
         ).order_by("user__username")

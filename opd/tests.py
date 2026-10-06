@@ -227,6 +227,42 @@ class VisitTests(TestCase):
         self.client.force_login(self.rec.user)
         self.assertRedirects(self.book(self.p2), reverse("opd_queue"))
 
+    def test_doctor_enters_and_removes_own_leave_only(self):
+        url, week = reverse("opd_my_leave"), self.today + timedelta(days=7)
+        Visit.objects.create(hospital=self.a, patient=self.p1, schedule=self.s, date=self.today, token=1, kind="walk_in")
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.get(reverse("opd_queue")), "My leave")
+        # a doctor field in the post is ignored: leave is always the signed-in doctor's
+        self.assertRedirects(self.client.post(url, {"doctor": self.doc2.pk, "start_date": self.today.isoformat(),
+                                                    "end_date": week.isoformat(), "reason": "Conference"}), url)
+        leave = DoctorLeave.objects.get()
+        self.assertEqual((leave.hospital, leave.doctor, leave.created_by), (self.a, self.doc, self.doc.user))
+        self.assertTrue(AuditEvent.objects.filter(action="opd.leave.add", object_id=str(leave.pk)).exists())
+        self.assertContains(self.client.get(url), "1 patient to rebook")
+        self.assertContains(self.client.post(url, {"start_date": week.isoformat(), "end_date": self.today.isoformat(), "reason": "x"}),
+                            "cannot be before")
+        self.client.force_login(self.rec.user)
+        self.assertContains(self.book(self.p2), "Conference")
+
+        # another doctor's leave, a holiday and another hospital's leave are not listed and cannot be removed
+        others = [DoctorLeave.objects.create(hospital=self.a, doctor=self.doc2, start_date=week, end_date=week, reason="Other doc"),
+                  DoctorLeave.objects.create(hospital=self.a, start_date=week, end_date=week, reason="Eid"),
+                  DoctorLeave.objects.create(hospital=self.b, doctor=self.member("drB", self.b, Role.DOCTOR), start_date=week,
+                                             end_date=week, reason="B leave")]
+        self.client.force_login(self.doc.user)
+        page = self.client.get(url)
+        for other in others:
+            self.assertNotContains(page, other.reason)
+            self.assertEqual(self.client.post(url, {"remove": other.pk}).status_code, 404)
+        self.assertEqual(self.client.post(url, {"remove": "x"}).status_code, 400)
+        self.assertRedirects(self.client.post(url, {"remove": leave.pk}), url)
+        self.assertFalse(DoctorLeave.objects.filter(pk=leave.pk).exists())
+        self.assertTrue(AuditEvent.objects.filter(action="opd.leave.delete", object_id=str(leave.pk)).exists())
+        # other roles cannot use the page
+        for user in (self.rec.user, self.member("boss", self.a, Role.ADMIN).user):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(url).status_code, 403)
+
     def test_visit_on_leave_flagged_and_rebooked_in_one_step(self):
         from billing.models import Charge
         Department.objects.filter(pk=self.s.department_id).update(consultation_fee=500)

@@ -293,6 +293,29 @@ def leave_delete(request, pk):
     return redirect("opd_setup")
 
 
+@require_perm("opd.own_leave")
+@require_http_methods(["GET", "POST"])
+def my_leave(request):
+    """A doctor's own upcoming leave: add it (always for themselves) or remove it (POST `remove`=<pk>).
+    Holidays and other doctors' leave stay with the admin's OPD setup page."""
+    if "remove" in request.POST:
+        if not request.POST["remove"].isdigit():
+            return HttpResponseBadRequest("Unknown leave.")
+        leave = get_object_or_404(DoctorLeave, pk=request.POST["remove"], hospital=request.hospital, doctor=request.membership)
+        AuditEvent.record(request, "opd.leave.delete", leave)
+        leave.delete()
+        return redirect("opd_my_leave")
+    form = LeaveForm(request.POST or None, hospital=request.hospital, doctor=request.membership)
+    if request.method == "POST" and form.is_valid():
+        leave = form.save(commit=False)
+        leave.hospital, leave.created_by = request.hospital, request.user
+        leave.save()
+        AuditEvent.record(request, "opd.leave.add", leave)
+        return redirect("opd_my_leave")
+    leaves = DoctorLeave.objects.filter(hospital=request.hospital, doctor=request.membership, end_date__gte=timezone.localdate())
+    return render(request, "opd/my_leave.html", {"form": form, "leaves": [(leave, leave.waiting_visits().count()) for leave in leaves]})
+
+
 @require_perm("opd.setup")
 @require_POST
 def department_toggle(request, pk):

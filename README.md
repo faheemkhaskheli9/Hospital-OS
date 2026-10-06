@@ -22,7 +22,8 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   read it at `/audit/`, filtered by patient MRN (every record of that patient:
   visits, prescriptions, lab orders, medicines, bills), user, action or date.
 - Hospital admins manage staff (`/staff/`) and set up OPD departments and weekly
-  doctor schedules (`/opd/setup/`).
+  doctor schedules, leave and holidays (`/opd/setup/`); doctors also enter and
+  remove their own leave at `/opd/my-leave/`.
 - Reception books appointments or issues walk-in tokens from the patient page;
   `/opd/queue/` shows today's queue (doctors see their own sittings) and marks
   visits seen or cancelled.
