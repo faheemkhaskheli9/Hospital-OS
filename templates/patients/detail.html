@@ -49,7 +49,7 @@
     <tr>
       <td>{{ v.date }}</td><td>{{ v.token }}</td>
       <td>{{ v.schedule.start_time|time:"H:i" }}–{{ v.schedule.end_time|time:"H:i" }} · {{ v.schedule.department }} · {{ v.schedule.doctor.user.get_full_name|default:v.schedule.doctor.user.get_username }}</td>
-      <td>{{ v.get_kind_display }}</td><td>{{ v.get_status_display }}{% if can_view_notes and v.status == "seen" %} · <a href="{% url 'consultation' v.pk %}">Consultation</a>{% endif %}</td>
+      <td>{{ v.get_kind_display }}</td><td>{{ v.get_status_display }}{% if can_view_notes and v.status == "seen" %} · <a href="{% url 'consultation' v.pk %}">Consultation</a>{% endif %}{% if v.leave %}<br><strong style="color:#b00">Doctor off — rebook</strong> <small>{{ v.leave }}</small>{% if can_book %} · <a href="{% url 'visit_book' patient.pk %}?replaces={{ v.pk }}">Rebook</a>{% endif %}{% endif %}</td>
     </tr>
   {% empty %}
     <tr><td colspan="5">No OPD visits.</td></tr>

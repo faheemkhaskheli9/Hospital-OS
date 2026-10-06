@@ -227,6 +227,39 @@ class VisitTests(TestCase):
         self.client.force_login(self.rec.user)
         self.assertRedirects(self.book(self.p2), reverse("opd_queue"))
 
+    def test_visit_on_leave_flagged_and_rebooked_in_one_step(self):
+        from billing.models import Charge
+        Department.objects.filter(pk=self.s.department_id).update(consultation_fee=500)
+        self.client.force_login(self.rec.user)
+        self.book(self.p1)
+        self.book(self.p2, schedule=self.s2)
+        old = Visit.objects.get(patient=self.p1)
+        DoctorLeave.objects.create(hospital=self.a, doctor=self.doc, start_date=self.today, end_date=self.today, reason="Sick")
+        DoctorLeave.objects.create(hospital=self.b, start_date=self.today, end_date=self.today, reason="B holiday")
+        # only the waiting visit with the doctor on leave is flagged, with a rebook link
+        queue = self.client.get(reverse("opd_queue"))
+        self.assertContains(queue, "Doctor off — rebook", count=1)
+        self.assertContains(queue, f"?replaces={old.pk}")
+        self.assertNotContains(queue, "B holiday")
+        self.assertContains(self.client.get(reverse("patient_detail", args=[self.p1.pk])), "Sick")
+        self.assertNotContains(self.client.get(reverse("patient_detail", args=[self.p2.pk])), "Doctor off")
+        # replaces must be this patient's waiting visit
+        url = reverse("visit_book", args=[self.p1.pk]) + f"?replaces={old.pk}"
+        self.assertEqual(self.client.get(reverse("visit_book", args=[self.p2.pk]) + f"?replaces={old.pk}").status_code, 404)
+        self.assertContains(self.client.get(url), "Rebooking")
+        # booking the new visit cancels the old one and its consultation charge
+        self.assertRedirects(self.client.post(url, {"schedule": self.s2.pk, "date": self.today.isoformat(), "kind": "walk_in"}),
+                             reverse("opd_queue"))
+        old.refresh_from_db()
+        new = Visit.objects.get(patient=self.p1, schedule=self.s2)
+        self.assertEqual((old.status, new.status, new.token), ("cancelled", "waiting", 2))
+        self.assertEqual(Charge.objects.get(visit=old).cancel_reason, f"Rebooked to token 2 on {self.today:%d %b %Y}")
+        self.assertIsNone(Charge.objects.get(visit=new).cancelled_at)
+        self.assertTrue(AuditEvent.objects.filter(action="opd.visit.cancelled", object_id=str(old.pk)).exists())
+        self.assertNotContains(self.client.get(reverse("opd_queue")), "Doctor off")
+        # a second click on the stale link no longer finds a waiting visit
+        self.assertEqual(self.client.get(url).status_code, 404)
+
 
 class ConsultationTests(TestCase):
     setUp = VisitTests.setUp  # same hospitals, doctors, sittings and patients

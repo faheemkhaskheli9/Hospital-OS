@@ -24,9 +24,18 @@ def visit_book(request, patient_pk):
     """Book an appointment or issue a walk-in token. The sitting row is locked while the token is
     allocated, so two counters cannot hand out the same number or overbook the appointment slots."""
     patient = get_object_or_404(Patient, pk=patient_pk, hospital=request.hospital)
+    # ?replaces=<visit> comes from a "Rebook" link: the new visit takes the place of a waiting one
+    replaces = request.GET.get("replaces")
+    replaces = get_object_or_404(Visit.objects.select_related("schedule__doctor__user"), pk=replaces,
+                                 patient=patient, status=Visit.Status.WAITING) if replaces else None
     form = VisitForm(request.POST or None, hospital=request.hospital, patient=patient)
     if form.is_bound and form.is_valid():
         with transaction.atomic():
+            if replaces:
+                replaces = Visit.objects.select_for_update().filter(pk=replaces.pk, status=Visit.Status.WAITING).first()
+                if not replaces:
+                    form.add_error(None, "The visit being rebooked is no longer waiting; nothing was booked. Check the queue.")
+                    return render(request, "opd/book.html", {"form": form, "patient": patient})
             schedule = DoctorSchedule.objects.select_for_update().get(pk=form.cleaned_data["schedule"].pk)
             same_day = Visit.objects.filter(schedule=schedule, date=form.cleaned_data["date"])
             booked = same_day.filter(kind=Visit.Kind.APPOINTMENT).exclude(status=Visit.Status.CANCELLED).count()
@@ -40,8 +49,14 @@ def visit_book(request, patient_pk):
                 visit.save()
                 charge_visit(visit, request.user)
                 AuditEvent.record(request, "opd.visit.add", visit)
+                if replaces:
+                    replaces.status = Visit.Status.CANCELLED
+                    replaces.save(update_fields=["status"])
+                    cancel_charges(replaces.charges.filter(source="consultation"), request.user,
+                                   f"Rebooked to token {visit.token} on {visit.date:%d %b %Y}")
+                    AuditEvent.record(request, "opd.visit.cancelled", replaces)
                 return redirect("opd_queue")
-    return render(request, "opd/book.html", {"form": form, "patient": patient})
+    return render(request, "opd/book.html", {"form": form, "patient": patient, "replaces": replaces})
 
 
 @require_perm("opd.queue")
@@ -52,7 +67,8 @@ def queue(request):
     )
     if request.membership.role == Membership.Role.DOCTOR:
         visits = visits.filter(schedule__doctor=request.membership)
-    return render(request, "opd/queue.html", {"visits": visits, "today": timezone.localdate()})
+    return render(request, "opd/queue.html", {"visits": DoctorLeave.flag(visits), "today": timezone.localdate(),
+                                              "can_book": has_perm(request.membership, "opd.book")})
 
 
 @require_perm("opd.queue")

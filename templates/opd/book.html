@@ -2,6 +2,7 @@
 {% block title %}Book OPD visit{% endblock %}
 {% block content %}
 <h1>OPD visit for {{ patient.full_name }} <small>{{ patient.mrn }}</small></h1>
+{% if replaces %}<p><strong>Rebooking</strong> token {{ replaces.token }} on {{ replaces.date|date:"D d M Y" }} with {{ replaces.schedule.doctor.user.get_full_name|default:replaces.schedule.doctor.user.get_username }}. Issuing the new token cancels that visit and its consultation charge.</p>{% endif %}
 <form method="post">
   {% csrf_token %}
   {{ form.as_p }}

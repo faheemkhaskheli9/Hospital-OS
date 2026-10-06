@@ -10,6 +10,7 @@ from django.views.decorators.http import require_POST
 
 from hospitals.models import AuditEvent
 from hospitals.permissions import has_perm, require_perm
+from opd.models import DoctorLeave
 
 from .forms import AllergyForm, PatientForm
 from .models import Allergy, Patient, normalize_phone
@@ -79,7 +80,7 @@ def patient_detail(request, pk, allergy_form=None, status=200):
         "allergies": patient.allergies.select_related("recorded_by", "removed_by"),
         "can_record_allergy": can_record_allergy,
         "allergy_form": allergy_form or (AllergyForm() if can_record_allergy else None),
-        "visits": patient.visits.select_related("schedule__doctor__user", "schedule__department").order_by("-date", "-token"),
+        "visits": DoctorLeave.flag(patient.visits.select_related("schedule__doctor__user", "schedule__department").order_by("-date", "-token")),
         "can_book": has_perm(request.membership, "opd.book"),
         "can_view_notes": has_perm(request.membership, "consultation.view"),
         "admissions": patient.admissions.select_related("bed__room__ward"),

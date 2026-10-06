@@ -90,6 +90,20 @@ class DoctorLeave(models.Model):
         visits = Visit.objects.filter(hospital=self.hospital_id, date__range=(self.start_date, self.end_date), status=Visit.Status.WAITING)
         return visits.filter(schedule__doctor=self.doctor_id) if self.doctor_id else visits
 
+    @classmethod
+    def flag(cls, visits):
+        """Set `.leave` on each waiting visit whose date is closed by its doctor's leave or a holiday
+        (None otherwise), so the queue and patient page show whom to rebook. One query for the lot."""
+        visits = list(visits)
+        waiting = [v for v in visits if v.status == Visit.Status.WAITING]
+        leaves = list(cls.objects.filter(
+            hospital=waiting[0].hospital_id, start_date__lte=max(v.date for v in waiting), end_date__gte=min(v.date for v in waiting),
+        )) if waiting else []
+        for v in visits:
+            v.leave = next((leave for leave in leaves if v.status == Visit.Status.WAITING and leave.start_date <= v.date <= leave.end_date
+                            and leave.doctor_id in (None, v.schedule.doctor_id)), None)
+        return visits
+
 
 class Visit(models.Model):
     """A patient's place in one sitting's queue on one date. Booked ahead (appointment) or at the
