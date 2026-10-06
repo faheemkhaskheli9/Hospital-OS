@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.core.validators import RegexValidator
 from django.db import models
+from django.utils import timezone
 
 from hospitals.models import Hospital
 
@@ -62,6 +63,18 @@ class Patient(models.Model):
         current admission) no longer counts: the patient is asked again for each stay."""
         confirmed = self.nkda_at and (since is None or self.nkda_at >= since)
         return not confirmed and not self.active_allergies.exists()
+
+    def allergy_status_text(self, since=None):
+        """The allergy banner as one line of text, to freeze onto a document when it is written."""
+        allergies = list(self.active_allergies)
+        if allergies:
+            return "Allergies: " + ", ".join(map(str, allergies))
+        if self.nkda_at:
+            confirmed = f"{timezone.localtime(self.nkda_at):%d %b %Y} by {self.nkda_by or '—'}"
+            if since and self.nkda_at < since:
+                return f'Allergy status not confirmed this admission ("no known allergies" last confirmed {confirmed})'
+            return f"No known allergies (confirmed {confirmed})"
+        return "Allergy status not recorded"
 
     def allergy_matches(self, *names):
         """Active allergies whose substance, or a drug class it belongs to (`ALLERGY_CLASSES`), appears in

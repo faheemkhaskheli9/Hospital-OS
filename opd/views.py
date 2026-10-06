@@ -212,7 +212,9 @@ def prescribe(request, pk):
             unrecorded = not record_nkda(request, visit.patient)
         if not (allergy_matches or unrecorded) or request.POST.get("confirm_allergy"):
             with transaction.atomic():
-                prescription = Prescription.objects.create(hospital=request.hospital, visit=visit, written_by=request.user)
+                visit.patient.refresh_from_db(fields=["nkda_at", "nkda_by"])  # record_nkda may have just set it
+                prescription = Prescription.objects.create(hospital=request.hospital, visit=visit, written_by=request.user,
+                                                           allergy_status=visit.patient.allergy_status_text())
                 formset.instance = prescription
                 formset.save()
                 AuditEvent.record(request, "opd.prescription.add", prescription)

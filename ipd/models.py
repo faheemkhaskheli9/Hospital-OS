@@ -71,7 +71,8 @@ class Admission(models.Model):
         LAMA = "lama", "Left against medical advice"
         DIED = "died", "Died"
 
-    DISCHARGE_FIELDS = ["outcome", "final_diagnosis", "hospital_course", "discharge_medications", "follow_up", "discharged_by", "discharged_at"]
+    DISCHARGE_FIELDS = ["outcome", "final_diagnosis", "hospital_course", "discharge_medications", "follow_up", "discharged_by", "discharged_at",
+                        "allergy_status"]
 
     hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="admissions")
     patient = models.ForeignKey("patients.Patient", on_delete=models.PROTECT, related_name="admissions")
@@ -87,6 +88,8 @@ class Admission(models.Model):
     follow_up = models.TextField("follow-up instructions", blank=True)
     discharged_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     discharged_at = models.DateTimeField(null=True, blank=True)
+    # the allergy banner at discharge, printed on the discharge summary
+    allergy_status = models.TextField(blank=True, editable=False)
 
     class Meta:
         ordering = ["-admitted_at"]

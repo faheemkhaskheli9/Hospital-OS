@@ -509,7 +509,16 @@ class PrescriptionTests(TestCase):
         self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), data), reverse("consultation", args=[v.pk]))
         rx = Prescription.objects.last()
         self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.allergy_override", object_id=str(rx.pk)).exists())
-        self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])), "<strong>Allergies:</strong> Penicillin")
+        self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])), "<strong>Allergies: Penicillin</strong> <small>(when written)</small>")
+        # the slip is frozen: a reprint after the allergy list changes still shows what the doctor saw
+        Allergy.objects.filter(patient=v.patient).update(removed_at=timezone.now())
+        Allergy.objects.create(hospital=self.a, patient=v.patient, substance="Sulfa")
+        reprint = self.client.get(reverse("prescription_print", args=[rx.pk]))
+        self.assertContains(reprint, "Allergies: Penicillin")
+        self.assertNotContains(reprint, "Sulfa")
+        # a prescription written before the field existed falls back to the live banner
+        Prescription.objects.filter(pk=rx.pk).update(allergy_status="")
+        self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])), "<strong>Allergies:</strong> Sulfa")
 
     def test_unrecorded_allergy_status_needs_confirmation(self):
         v = self.consulted(asked=False)

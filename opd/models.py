@@ -266,6 +266,8 @@ class Prescription(models.Model):
     cancelled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     cancelled_at = models.DateTimeField(null=True, blank=True)
     cancel_reason = models.CharField(max_length=200, blank=True)
+    # the allergy banner when the prescription was written, so a reprint shows what the doctor saw
+    allergy_status = models.TextField(blank=True, editable=False)
 
     CANCEL_FIELDS = {"cancelled_by", "cancelled_at", "cancel_reason"}
 

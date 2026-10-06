@@ -199,7 +199,9 @@ class AdmissionTests(TestCase):
         summary = self.client.get(reverse("discharge_summary", args=[stay.pk]))
         self.assertContains(summary, "Typhoid")
         self.assertContains(summary, "moved from")
-        self.assertContains(summary, "Allergy status not recorded")
+        self.assertContains(summary, "<strong>Allergy status not recorded</strong> <small>(at discharge)</small>")
+        Allergy.objects.create(hospital=self.a, patient=self.p1, substance="Sulfa")  # found after discharge
+        self.assertNotContains(self.client.get(reverse("discharge_summary", args=[stay.pk])), "Sulfa")
         self.assertEqual(self.client.post(discharge, {"outcome": "died", "final_diagnosis": "x"}).status_code, 400)
         self.assertEqual(self.client.post(url, {"to_bed": self.bed1.pk}).status_code, 400)  # discharged stay cannot move
         for action in ("ipd.admission.transfer", "ipd.admission.discharge", "ipd.admission.view", "ipd.discharge_summary.view"):
@@ -334,6 +336,8 @@ class AdmissionTests(TestCase):
         self.assertContains(page, "Allergy status not recorded this admission.")
         self.assertContains(page, 'name="record_nkda"')
         self.assertFalse(MedicationOrder.objects.exists())
+        self.assertTrue(Patient.objects.get(pk=self.p1.pk).allergy_status_text(since=stay.admitted_at)
+                        .startswith("Allergy status not confirmed this admission"))  # what a discharge would freeze
         # asking again from the notice records a fresh confirmation and orders
         self.assertRedirects(self.client.post(order_url, {**data, "record_nkda": "1"}), reverse("admission_detail", args=[stay.pk]))
         self.assertTrue(MedicationOrder.objects.exists())

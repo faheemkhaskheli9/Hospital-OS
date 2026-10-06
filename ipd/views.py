@@ -316,6 +316,7 @@ def admission_discharge(request, pk):
             return HttpResponseBadRequest("This patient is already discharged.")
         admission = form.save(commit=False)
         admission.discharged_by, admission.discharged_at = request.user, timezone.now()
+        admission.allergy_status = admission.patient.allergy_status_text(since=admission.admitted_at)
         admission.save(update_fields=Admission.DISCHARGE_FIELDS)
         Bed.objects.filter(pk=admission.bed_id).update(status=Bed.Status.CLEANING)
         charge_bed_nights(admission, request.user)
