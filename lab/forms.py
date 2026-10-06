@@ -7,9 +7,14 @@ class LabOrderForm(forms.Form):
     tests = forms.ModelMultipleChoiceField(queryset=LabTest.objects.none(), widget=forms.CheckboxSelectMultiple)
     clinical_note = forms.CharField(max_length=200, required=False, help_text="Relevant history for the lab, e.g. fasting, on warfarin.")
 
-    def __init__(self, *args, hospital, **kwargs):
+    def __init__(self, *args, hospital, covering=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["tests"].queryset = LabTest.objects.filter(hospital=hospital, is_active=True)
+        if covering:  # a stay's tests, ordered by a doctor who is not its attending one (as for medication orders)
+            self.fields["covering"] = forms.BooleanField(
+                label="I am covering for the attending doctor and order these tests on their behalf",
+                error_messages={"required": "The attending doctor orders the tests; tick the box if you are covering for them."},
+            )
 
 
 class ResultForm(forms.ModelForm):

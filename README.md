@@ -48,7 +48,8 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   administration record (MAR).
 - Lab: admins keep the hospital's test catalogue (`/lab/setup/`) — code, sample
   type, unit and a reference range or reference text per test. Doctors order
-  tests from a consultation or an admission (ordering a test the patient
+  tests from a consultation or an admission (on a stay, a doctor other than
+  the attending one ticks that they are covering, audited; ordering a test the patient
   already has open asks for confirmation, audited); nurses and lab techs move each
   sample through `/lab/worklist/` (collected → received → result), and
   `/lab/orders/<id>/` is the printable report with high/low flags. A result

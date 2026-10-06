@@ -123,13 +123,24 @@ class LabOrderTests(TestCase):
         self.ua.is_active = False
         self.ua.save()
         self.assertContains(self.order_visit(self.ua), "not one of the available choices")
-        # Admission: any doctor of the hospital; a discharged stay is closed.
+        # Admission: the attending doctor, or another doctor who ticks that they are covering; a discharged stay is closed.
         self.client.force_login(self.doc2.user)
         self.assertEqual(self.order_visit(self.hb).status_code, 403)  # not this sitting's doctor
         url = reverse("lab_order_admission", args=[self.stay.pk])
-        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk], "confirm_duplicate": "1"}),  # HB still open from OPD
+        self.assertContains(self.client.get(url), "I am covering for the attending doctor")
+        refused = self.client.post(url, {"tests": [self.hb.pk], "confirm_duplicate": "1"})
+        self.assertContains(refused, "The attending doctor orders the tests; tick the box if you are covering for them.")
+        self.assertFalse(LabOrder.objects.filter(admission=self.stay).exists())
+        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk], "confirm_duplicate": "1", "covering": "on"}),  # HB still open from OPD
                              reverse("admission_detail", args=[self.stay.pk]))
         self.assertEqual(LabOrder.objects.get(admission=self.stay).patient, self.patient)
+        self.client.force_login(self.doc.user)  # the attending doctor: no tick
+        self.assertNotContains(self.client.get(url), "I am covering for the attending doctor")
+        self.assertRedirects(self.client.post(url, {"tests": [self.hb.pk], "confirm_duplicate": "1"}),
+                             reverse("admission_detail", args=[self.stay.pk]))
+        self.assertEqual(list(AuditEvent.objects.filter(action__startswith="lab.order.").exclude(action="lab.order.duplicate_override")
+                              .order_by("pk").values_list("action", flat=True)),
+                         ["lab.order.add", "lab.order.add", "lab.order.covering", "lab.order.add"])
         self.client.force_login(self.nurse.user)
         self.assertEqual(self.client.get(url).status_code, 403)
         Admission.objects.filter(pk=self.stay.pk).update(discharged_at=timezone.now())

@@ -63,7 +63,9 @@ def test_toggle(request, pk):
 @require_perm("lab.order")
 @require_http_methods(["GET", "POST"])
 def order(request, pk, source):
-    """Order tests for an OPD visit (only its sitting's doctor) or an open admission (any doctor)."""
+    """Order tests for an OPD visit (only its sitting's doctor) or an open admission (the attending
+    doctor, or another doctor who ticks that they are covering — audited)."""
+    admission, covering = None, False
     if source == "visit":
         visit = get_object_or_404(Visit.objects.select_related("patient", "schedule"), pk=pk, hospital=request.hospital)
         if visit.schedule.doctor_id != request.membership.pk:
@@ -76,7 +78,8 @@ def order(request, pk, source):
         if admission.discharged_at:
             return HttpResponseBadRequest("This patient is discharged.")
         link, patient, back = {"admission": admission}, admission.patient, ("admission_detail", admission.pk)
-    form = LabOrderForm(request.POST or None, hospital=request.hospital)
+        covering = request.membership.pk != admission.doctor_id
+    form = LabOrderForm(request.POST or None, hospital=request.hospital, covering=covering)
     duplicates = []
     if form.is_bound and form.is_valid():
         # The same test still open for this patient (from OPD or IPD), or reported within the last
@@ -88,11 +91,19 @@ def order(request, pk, source):
         ).select_related("test", "order__ordered_by"))
         if not duplicates or request.POST.get("confirm_duplicate"):
             with transaction.atomic():
+                if admission:  # vs. a concurrent discharge or handover since the checks above
+                    locked = Admission.objects.select_for_update().get(pk=admission.pk)
+                    if locked.discharged_at:
+                        return HttpResponseBadRequest("This patient is discharged.")
+                    if locked.doctor_id != admission.doctor_id:
+                        return HttpResponseBadRequest("The attending doctor changed meanwhile; reload the stay and order again.")
                 lab_order = LabOrder.objects.create(hospital=request.hospital, patient=patient, ordered_by=request.user,
                                                     clinical_note=form.cleaned_data["clinical_note"], **link)
                 LabOrderItem.objects.bulk_create(LabOrderItem(order=lab_order, test=t) for t in form.cleaned_data["tests"])
                 charge_lab_order(lab_order, request.user)
                 AuditEvent.record(request, "lab.order.add", lab_order)
+                if covering:
+                    AuditEvent.record(request, "lab.order.covering", lab_order)
                 if duplicates:
                     AuditEvent.record(request, "lab.order.duplicate_override", lab_order)
             return redirect(*back)
