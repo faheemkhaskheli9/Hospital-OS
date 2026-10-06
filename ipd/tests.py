@@ -426,6 +426,10 @@ class AdmissionTests(TestCase):
         self.assertContains(page, "Allergy review (1)")
         self.assertContains(page, "Pat 1")
         self.assertContains(page, "CEFTRI (rash)")
+        self.assertContains(self.client.get(review, {"mine": "1"}), "Pat 1")  # doc is the attending one
+        self.client.force_login(self.member("doc2", self.a, Role.DOCTOR).user)
+        self.assertContains(self.client.get(review), "Pat 1")
+        self.assertNotContains(self.client.get(review, {"mine": "1"}), "Pat 1")
         self.client.force_login(self.nurse.user)
         self.assertEqual(self.client.get(review).status_code, 403)  # doctors stop orders
         self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "Allergy review")
@@ -441,6 +445,29 @@ class AdmissionTests(TestCase):
         Allergy.objects.filter(pk=allergy.pk).update(removed_at=None)
         self.client.post(reverse("medication_stop", args=[order.pk]), {"reason": "Allergy"})
         self.assertNotContains(self.client.get(review), "Allergy review (")
+
+    def test_medication_order_by_another_doctor_needs_covering(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        Patient.objects.filter(pk=self.p1.pk).update(nkda_at=timezone.now())  # no allergy prompt in the way
+        med = Medicine.objects.create(hospital=self.a, name="Paracetamol", strength="500 mg", form="tablet")
+        order_url, data = reverse("medication_order", args=[stay.pk]), {"medicine": med.pk, "dose": "1 g", "frequency": "QID"}
+        covering = "I am covering for the attending doctor and order this"
+
+        self.client.force_login(self.doc.user)  # the attending doctor: no tick
+        self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), covering)
+        self.assertRedirects(self.client.post(order_url, data), reverse("admission_detail", args=[stay.pk]))
+        self.client.force_login(self.member("doc2", self.a, Role.DOCTOR).user)
+        self.assertContains(self.client.get(reverse("admission_detail", args=[stay.pk])), covering)
+        self.assertContains(self.client.post(order_url, data), "tick the box if you are covering", status_code=400)
+        self.assertEqual(MedicationOrder.objects.count(), 1)
+        self.assertRedirects(self.client.post(order_url, {**data, "covering": "on"}), reverse("admission_detail", args=[stay.pk]))
+        second = MedicationOrder.objects.latest("pk")
+        self.assertEqual(
+            list(AuditEvent.objects.filter(action__startswith="ipd.medication.order").order_by("pk").values_list("action", "object_id")),
+            [("ipd.medication.order", str(second.pk - 1)), ("ipd.medication.order", str(second.pk)),
+             ("ipd.medication.order_covering", str(second.pk))])
 
     def test_medication_orders_and_mar(self):
         self.client.force_login(self.rec.user)

@@ -159,7 +159,8 @@ def _render_admission(request, admission, status=200, **forms):
         "medication_orders": admission.medication_orders.select_related("medicine", "ordered_by", "stopped_by")
                                       .annotate(issued=Coalesce(Sum("dispensings__quantity"), 0) * -1)
                                       .prefetch_related("administrations__recorded_by"),
-        "med_order_form": MedicationOrderForm(hospital=request.hospital) if can("ipd.med_order") else None,
+        "med_order_form": MedicationOrderForm(hospital=request.hospital, covering=_covering(request, admission))
+                          if can("ipd.med_order") else None,
         "can_stop_medication": can("ipd.med_order"),
         "can_administer": can("ipd.mar"),
         "can_record_allergy": has_perm(request.membership, "allergy.record"),
@@ -172,11 +173,15 @@ def _render_admission(request, admission, status=200, **forms):
 
 @require_perm("ipd.med_order")
 def allergy_review(request):
-    """Running orders whose patient had a matching allergy recorded after the order was written, oldest order first."""
+    """Running orders whose patient had a matching allergy recorded after the order was written, oldest order first.
+    `?mine=1` keeps the stays the user is the attending doctor of."""
     orders = orders_needing_allergy_review(request.hospital).select_related(
-        "admission__patient", "admission__bed__room__ward", "medicine", "ordered_by",
+        "admission__patient", "admission__bed__room__ward", "admission__doctor__user", "medicine", "ordered_by",
     ).order_by("ordered_at")
-    return render(request, "ipd/allergy_review.html", {"orders": orders})
+    mine = request.GET.get("mine") == "1"
+    if mine:
+        orders = orders.filter(admission__doctor=request.membership)
+    return render(request, "ipd/allergy_review.html", {"orders": orders, "mine": mine})
 
 
 @require_perm("consultation.view")
@@ -206,9 +211,11 @@ def admission_chart(request, pk):
 @require_perm("ipd.med_order")
 @require_POST
 def medication_order(request, pk):
-    """A doctor orders a catalogue medicine for an open stay; nurses give doses against it."""
+    """A doctor orders a catalogue medicine for an open stay; nurses give doses against it. A doctor who
+    is not the attending one ticks that they are covering (audited)."""
     admission = _admission(request, pk)
-    form = MedicationOrderForm(request.POST, hospital=request.hospital)
+    covering = _covering(request, admission)
+    form = MedicationOrderForm(request.POST, hospital=request.hospital, covering=covering)
     if admission.discharged_at:
         return HttpResponseBadRequest("This patient is discharged; no new medication orders.")
     if not form.is_valid():
@@ -221,12 +228,17 @@ def medication_order(request, pk):
         return _render_admission(request, admission, med_order_form=form, allergy_matches=allergy_matches,
                                  allergy_unrecorded=unrecorded)
     with transaction.atomic():
-        if Admission.objects.select_for_update().get(pk=admission.pk).discharged_at:  # vs. a concurrent discharge
+        locked = Admission.objects.select_for_update().get(pk=admission.pk)
+        if locked.discharged_at:  # vs. a concurrent discharge
             return HttpResponseBadRequest("This patient is discharged; no new medication orders.")
+        if locked.doctor_id != admission.doctor_id:
+            return HttpResponseBadRequest("The attending doctor changed meanwhile; reload the stay and order again.")
         order = form.save(commit=False)
         order.hospital, order.admission, order.ordered_by = request.hospital, admission, request.user
         order.save()
         AuditEvent.record(request, "ipd.medication.order", order)
+        if covering:
+            AuditEvent.record(request, "ipd.medication.order_covering", order)
         if allergy_matches:
             AuditEvent.record(request, "ipd.medication.allergy_override", order)
         if unrecorded:

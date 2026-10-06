@@ -140,9 +140,14 @@ class MedicationOrderForm(forms.ModelForm):
         model = MedicationOrder
         fields = ["medicine", "dose", "frequency", "instructions"]
 
-    def __init__(self, *args, hospital, **kwargs):
+    def __init__(self, *args, hospital, covering=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["medicine"].queryset = Medicine.objects.filter(hospital=hospital, is_active=True)
+        if covering:  # not the attending doctor, as for discharge
+            self.fields["covering"] = forms.BooleanField(
+                label="I am covering for the attending doctor and order this on their behalf",
+                error_messages={"required": "The attending doctor writes the orders; tick the box if you are covering for them."},
+            )
 
 
 class AdministrationForm(forms.ModelForm):

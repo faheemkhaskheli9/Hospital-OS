@@ -4,19 +4,21 @@
 <h1>Allergy review</h1>
 <p>Running medication orders whose patient had a matching allergy recorded after the order was written, oldest order first.
   Open the stay and stop the order; to keep the medicine, stop it and write it again (the new order asks you to confirm the allergy).</p>
+<p>{% if mine %}<a href="{% url 'allergy_review' %}">All stays</a> · <strong>My patients</strong>{% else %}<strong>All stays</strong> · <a href="?mine=1">My patients</a>{% endif %}</p>
 <table>
-  <tr><th>Ordered</th><th>Patient</th><th>Bed</th><th>Medicine</th><th>Allergy recorded after the order</th><th></th></tr>
+  <tr><th>Ordered</th><th>Patient</th><th>Attending</th><th>Bed</th><th>Medicine</th><th>Allergy recorded after the order</th><th></th></tr>
   {% for o in orders %}
     <tr>
       <td>{{ o.ordered_at|date:"d M H:i" }} by {{ o.ordered_by|default:"—" }}</td>
       <td>{{ o.admission.patient.mrn }} {{ o.admission.patient.full_name }}</td>
+      <td>{{ o.admission.doctor.user }}</td>
       <td>{{ o.admission.bed }}</td>
       <td>{{ o.medicine }} · {{ o.dose }} {{ o.get_frequency_display }}</td>
       <td style="color:#b00020;font-weight:bold">{{ o.new_allergy_matches|join:", " }}</td>
       <td><a href="{% url 'admission_detail' o.admission_id %}">Open stay</a></td>
     </tr>
   {% empty %}
-    <tr><td colspan="6">No running orders need an allergy review.</td></tr>
+    <tr><td colspan="7">No running orders need an allergy review.</td></tr>
   {% endfor %}
 </table>
 {% endblock %}
