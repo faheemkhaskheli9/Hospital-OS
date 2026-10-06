@@ -81,6 +81,8 @@ class AuditEvent(models.Model):
     object_id = models.CharField(max_length=64)
     ip = models.GenericIPAddressField(null=True, blank=True)
     at = models.DateTimeField(auto_now_add=True, db_index=True)
+    # What changed, for settings-type edits ("price: 500.00 → 600.00"). Never patient or clinical data.
+    detail = models.CharField(max_length=200, blank=True)
 
     class Meta:
         ordering = ["-at"]
@@ -94,7 +96,7 @@ class AuditEvent(models.Model):
         raise ValueError("Audit events are append-only.")
 
     @classmethod
-    def record(cls, request, action, obj):
+    def record(cls, request, action, obj, detail=""):
         return cls.objects.create(
             hospital=request.hospital,
             actor=request.user,
@@ -102,7 +104,14 @@ class AuditEvent(models.Model):
             object_type=obj._meta.label_lower,
             object_id=str(obj.pk),
             ip=request.META.get("REMOTE_ADDR") or None,
+            detail=detail[:200],
         )
+
+    @staticmethod
+    def form_changes(form):
+        """'field: old → new; …' for a bound, valid form's changed fields. Only for forms on
+        settings, tariffs or staff roles: the values land in the audit log as written."""
+        return "; ".join(f"{f}: {form.initial.get(f)} → {form.cleaned_data[f]}" for f in form.changed_data)
 
     @classmethod
     def record_many(cls, request, action, objs):

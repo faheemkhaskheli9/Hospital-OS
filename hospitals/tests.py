@@ -71,7 +71,8 @@ class StaffManagementTests(TestCase):
         self.client.post(reverse("staff_update", args=[m.pk]), {"role": Role.BILLING})
         m.refresh_from_db()
         self.assertFalse(m.is_active)
-        self.assertEqual(AuditEvent.objects.filter(action="staff.update").count(), 2)
+        self.assertEqual(list(AuditEvent.objects.filter(action="staff.update").order_by("pk").values_list("detail", flat=True)),
+                         ["role: receptionist → billing", "is_active: True → False"])
         self.client.force_login(self.rec)
         self.assertRedirects(self.client.get(reverse("patient_list")), reverse("choose_hospital"))
 
@@ -104,7 +105,10 @@ class StaffManagementTests(TestCase):
         self.assertEqual((self.a.currency, self.a.allergy_recheck_months, self.a.discount_cap_percent), ("USD", 6, 20))
         self.assertEqual((self.b.currency, self.b.allergy_recheck_months, self.b.discount_cap_percent), ("PKR", 12, 100))
         self.client.post(url, {"currency": "USD", "allergy_recheck_months": 6, "discount_cap_percent": 20})  # no change, no event
-        self.assertEqual(AuditEvent.objects.filter(hospital=self.a, action="hospital.settings.update").count(), 1)
+        self.assertEqual(AuditEvent.objects.get(hospital=self.a, action="hospital.settings.update").detail,
+                         "currency: PKR → USD; allergy_recheck_months: 12 → 6; discount_cap_percent: 100 → 20")
+        # the viewer's own audit.view event must not push the oldest row off the page
+        self.assertContains(self.client.get(reverse("audit_log")), "discount_cap_percent: 100 → 20")
 
         doc = Membership.objects.get(user=self.member("doc", self.a, Role.DOCTOR))
         sitting = DoctorSchedule.objects.create(

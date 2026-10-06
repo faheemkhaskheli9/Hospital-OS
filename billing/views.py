@@ -79,9 +79,10 @@ def tariffs(request):
             price = price_field.clean(request.POST.get("price"))
         except forms.ValidationError as e:
             return HttpResponseBadRequest(f"Invalid price: {' '.join(e.messages)}")
+        old = getattr(obj, field)
         setattr(obj, field, price)
         obj.save(update_fields=[field])
-        AuditEvent.record(request, "billing.tariff.update", obj)
+        AuditEvent.record(request, "billing.tariff.update", obj, f"{field}: {old} → {price}")
         return redirect(f"{request.path}#{kind}")
     sections = [
         {"kind": kind, "title": title, "rows": [(o, getattr(o, field)) for o in model.objects.filter(hospital=request.hospital)]}

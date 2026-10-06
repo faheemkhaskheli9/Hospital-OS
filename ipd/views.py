@@ -363,9 +363,11 @@ def admission_attending(request, pk):
         if locked.discharged_at:
             return HttpResponseBadRequest("This patient is discharged; the attending doctor no longer changes.")
         if locked.doctor_id != form.cleaned_data["doctor"].pk:
+            old = locked.doctor.user.get_username()
             locked.doctor = form.cleaned_data["doctor"]
             locked.save(update_fields=["doctor"])
-            AuditEvent.record(request, "ipd.admission.attending", locked)
+            AuditEvent.record(request, "ipd.admission.attending", locked,
+                              f"doctor: {old} → {locked.doctor.user.get_username()}")
     return redirect("admission_detail", admission.pk)
 
 

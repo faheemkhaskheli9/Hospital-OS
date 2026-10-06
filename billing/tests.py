@@ -59,7 +59,8 @@ class BillingTests(TestCase):
                              fetch_redirect_response=False)
         self.icu.refresh_from_db()
         self.assertEqual(self.icu.bed_day_rate, Decimal("9500.50"))
-        self.assertTrue(AuditEvent.objects.filter(action="billing.tariff.update", object_id=str(self.icu.pk)).exists())
+        self.assertEqual(AuditEvent.objects.get(action="billing.tariff.update", object_id=str(self.icu.pk)).detail,
+                         "bed_day_rate: 9000.00 → 9500.50")
         self.assertEqual(self.client.post(url, {"kind": "ward", "pk": self.icu.pk, "price": "-1"}).status_code, 400)
         self.assertEqual(self.client.post(url, {"kind": "ward", "pk": self.icu.pk, "price": "1.234"}).status_code, 400)
         self.assertEqual(self.client.post(url, {"kind": "bed", "pk": self.icu.pk, "price": "1"}).status_code, 400)

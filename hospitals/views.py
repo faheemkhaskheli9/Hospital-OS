@@ -113,7 +113,7 @@ def staff_update(request, pk):
     if not form.is_valid():
         return HttpResponseBadRequest("Invalid role.")
     form.save()
-    AuditEvent.record(request, "staff.update", membership)
+    AuditEvent.record(request, "staff.update", membership, AuditEvent.form_changes(form))
     return redirect("staff_list")
 
 
@@ -129,7 +129,7 @@ def hospital_settings(request):
     if form.is_bound and form.is_valid():
         if form.has_changed():
             form.save()
-            AuditEvent.record(request, "hospital.settings.update", hospital)
+            AuditEvent.record(request, "hospital.settings.update", hospital, AuditEvent.form_changes(form))
         return redirect("hospital_settings")
     return render(request, "hospitals/settings.html", {"form": form})
 
@@ -162,6 +162,8 @@ def audit_log(request):
             events = events.none()
         else:
             events = events.filter(patient_events(patient))
-    page = Paginator(events, 100).get_page(request.GET.get("page"))
+    # Recorded before paginating: the count is taken now but the rows are read at render, so an
+    # event written in between pushed the oldest matching row off the last page.
     AuditEvent.record(request, "audit.view", request.hospital)
+    page = Paginator(events, 100).get_page(request.GET.get("page"))
     return render(request, "hospitals/audit.html", {"page": page, "params": params, "patient": patient})

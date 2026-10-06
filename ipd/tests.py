@@ -238,7 +238,8 @@ class AdmissionTests(TestCase):
         self.client.post(attending, {"doctor": doc2.pk})  # no change, no second event
         stay.refresh_from_db()
         self.assertEqual(stay.doctor, doc2)
-        self.assertEqual(AuditEvent.objects.filter(action="ipd.admission.attending", object_id=str(stay.pk)).count(), 1)
+        self.assertEqual(AuditEvent.objects.get(action="ipd.admission.attending", object_id=str(stay.pk)).detail,
+                         "doctor: doc → doc2")
         self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "I am covering for the attending doctor")
 
         # the first doctor is now the one covering
