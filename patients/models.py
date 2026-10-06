@@ -64,15 +64,16 @@ class Patient(models.Model):
         confirmed = self.nkda_at and (since is None or self.nkda_at >= since)
         return not confirmed and not self.active_allergies.exists()
 
-    def allergy_status_text(self, since=None):
-        """The allergy banner as one line of text, to freeze onto a document when it is written."""
+    def allergy_status_text(self, since=None, when="this admission"):
+        """The allergy banner as one line of text, to freeze onto a document when it is written.
+        `when` names the period `since` starts (the admission, or the hospital's OPD re-check window)."""
         allergies = list(self.active_allergies)
         if allergies:
             return "Allergies: " + ", ".join(map(str, allergies))
         if self.nkda_at:
             confirmed = f"{timezone.localtime(self.nkda_at):%d %b %Y} by {self.nkda_by or '—'}"
             if since and self.nkda_at < since:
-                return f'Allergy status not confirmed this admission ("no known allergies" last confirmed {confirmed})'
+                return f'Allergy status not confirmed {when} ("no known allergies" last confirmed {confirmed})'
             return f"No known allergies (confirmed {confirmed})"
         return "Allergy status not recorded"
 

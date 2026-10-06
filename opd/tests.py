@@ -575,6 +575,28 @@ class PrescriptionTests(TestCase):
         self.assertRedirects(self.prescribe(v), reverse("consultation", args=[v.pk]))
         self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
 
+    def test_old_nkda_is_asked_again_after_the_recheck_window(self):
+        v = self.consulted(asked=False)
+        Patient.objects.filter(pk=v.patient_id).update(nkda_at=timezone.now() - timedelta(days=400), nkda_by=self.doc.user)
+        self.client.force_login(self.doc.user)
+        page = self.prescribe(v)  # default window: 12 months
+        self.assertContains(page, "<strong>Allergy status not confirmed in the last 12 months.</strong>")
+        self.assertContains(page, 'name="record_nkda"')
+        self.assertFalse(Prescription.objects.exists())
+        # overriding freezes the stale state onto the prescription
+        data = {"items-TOTAL_FORMS": 5, "items-INITIAL_FORMS": 0, "items-MIN_NUM_FORMS": 1, "items-MAX_NUM_FORMS": 1000,
+                "confirm_allergy": "1", "items-0-medicine": "Paracetamol", "items-0-dose": "500 mg",
+                "items-0-frequency": "TDS", "items-0-duration_days": 3}
+        self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), data), reverse("consultation", args=[v.pk]))
+        self.assertTrue(Prescription.objects.get().allergy_status.startswith("Allergy status not confirmed in the last 12 months"))
+        self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
+        # a longer window accepts the same confirmation; 0 never re-asks
+        for months in (24, 0):
+            Hospital.objects.filter(pk=self.a.pk).update(allergy_recheck_months=months)
+            self.assertRedirects(self.prescribe(v), reverse("consultation", args=[v.pk]))
+            self.assertTrue(Prescription.objects.latest("pk").allergy_status.startswith("No known allergies"))
+        self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
+
     def test_record_nkda_from_prescribing_notice(self):
         v = self.consulted(asked=False)
         self.client.force_login(self.doc.user)

@@ -1,6 +1,9 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.core.validators import RegexValidator
 from django.db import models, transaction
+from django.utils import timezone
 
 
 class Hospital(models.Model):
@@ -13,11 +16,20 @@ class Hospital(models.Model):
     )
     next_mrn = models.PositiveIntegerField(default=1, editable=False)
     currency = models.CharField(max_length=3, default="PKR", help_text="ISO code shown on charges and bills.")
+    allergy_recheck_months = models.PositiveSmallIntegerField(
+        default=12, help_text='Ask outpatients again when "no known allergies" is older than this; 0 = never.')
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return self.name
+
+    def allergy_recheck_since(self):
+        """Oldest "no known allergies" confirmation an OPD prescription still accepts, or None (never re-ask)."""
+        if not self.allergy_recheck_months:
+            return None
+        # ponytail: a month is 365/12 days, so the cut-off can be a day off the calendar date
+        return timezone.now() - timedelta(days=self.allergy_recheck_months * 365 // 12)
 
     def allocate_mrn(self):
         """Next medical record number for this hospital. Locks the hospital row, so no two

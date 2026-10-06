@@ -205,16 +205,19 @@ def prescribe(request, pk):
         return HttpResponseBadRequest("Record the consultation before prescribing.")
     formset = PrescriptionItemFormSet(request.POST or None)
     allergy_matches, unrecorded = [], False
+    # an outpatient's "no known allergies" goes stale after the hospital's re-check window
+    since = request.hospital.allergy_recheck_since()
+    since_label = f"in the last {request.hospital.allergy_recheck_months} months"
     if formset.is_bound and formset.is_valid():
         allergy_matches = visit.patient.allergy_matches(*(f.cleaned_data.get("medicine") for f in formset.forms))
-        unrecorded = visit.patient.allergy_status_unrecorded
+        unrecorded = visit.patient.allergy_unrecorded_since(since)
         if unrecorded and request.POST.get("record_nkda") and has_perm(request.membership, "allergy.record"):
             unrecorded = not record_nkda(request, visit.patient)
         if not (allergy_matches or unrecorded) or request.POST.get("confirm_allergy"):
             with transaction.atomic():
                 visit.patient.refresh_from_db(fields=["nkda_at", "nkda_by"])  # record_nkda may have just set it
                 prescription = Prescription.objects.create(hospital=request.hospital, visit=visit, written_by=request.user,
-                                                           allergy_status=visit.patient.allergy_status_text())
+                                                           allergy_status=visit.patient.allergy_status_text(since, since_label))
                 formset.instance = prescription
                 formset.save()
                 AuditEvent.record(request, "opd.prescription.add", prescription)
@@ -225,6 +228,7 @@ def prescribe(request, pk):
             return redirect("consultation", visit.pk)
     return render(request, "opd/prescribe.html", {"visit": visit, "formset": formset, "allergy_matches": allergy_matches,
                                                   "allergy_unrecorded": unrecorded,
+                                                  "recheck_since": since, "recheck_label": since_label,
                                                   "can_record_allergy": has_perm(request.membership, "allergy.record")})
 
 

@@ -5,7 +5,7 @@ from .models import AuditEvent, Hospital, Membership
 
 @admin.register(Hospital)
 class HospitalAdmin(admin.ModelAdmin):
-    list_display = ["name", "mrn_prefix", "is_active", "created_at"]
+    list_display = ["name", "mrn_prefix", "allergy_recheck_months", "is_active", "created_at"]
 
 
 @admin.register(Membership)
