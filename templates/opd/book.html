@@ -3,12 +3,12 @@
 {% block content %}
 <h1>OPD visit for {{ patient.full_name }} <small>{{ patient.mrn }}</small></h1>
 {% if replaces %}<p><strong>Rebooking</strong> token {{ replaces.token }} on {{ replaces.date|date:"D d M Y" }} with {{ replaces.schedule.doctor.user.get_full_name|default:replaces.schedule.doctor.user.get_username }}. Issuing the new token cancels that visit and its consultation charge.</p>
-<h2>Next open sittings in {{ replaces.schedule.department }}</h2>
+<h2>{{ suggestions_heading }}</h2>
 <ul>
   {% for s, day, free, kind in suggestions %}
-  <li><a href="?replaces={{ replaces.pk }}&amp;schedule={{ s.pk }}&amp;date={{ day|date:'Y-m-d' }}&amp;kind={{ kind }}">{{ day|date:"D d M Y" }} · {{ s.doctor.user.get_full_name|default:s.doctor.user.get_username }} {{ s.start_time|time:"H:i" }}–{{ s.end_time|time:"H:i" }}</a> <small>{{ free }} slot{{ free|pluralize }} free</small></li>
+  <li><a href="?replaces={{ replaces.pk }}&amp;schedule={{ s.pk }}&amp;date={{ day|date:'Y-m-d' }}&amp;kind={{ kind }}">{{ day|date:"D d M Y" }} · {% if s.department_id != replaces.schedule.department_id %}{{ s.department }} · {% endif %}{{ s.doctor.user.get_full_name|default:s.doctor.user.get_username }} {{ s.start_time|time:"H:i" }}–{{ s.end_time|time:"H:i" }}</a> <small>{{ free }} slot{{ free|pluralize }} free</small></li>
   {% empty %}
-  <li>No sitting in the next 4 weeks has a free appointment slot; pick a sitting and date below.</li>
+  <li>No sitting of this department in the next 13 weeks, or of another department in the next 4 weeks, has a free appointment slot; pick a sitting and date below.</li>
   {% endfor %}
 </ul>{% endif %}
 <form method="post">

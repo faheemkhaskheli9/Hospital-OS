@@ -370,6 +370,35 @@ class VisitTests(TestCase):
                                     {"schedule": self.s.pk, "date": week2.isoformat(), "kind": "appointment"})
         self.assertRedirects(response, reverse("opd_queue") + "?rebook=1")
 
+    def test_rebook_suggests_longer_horizon_then_other_departments(self):
+        self.client.force_login(self.rec.user)
+        self.book(self.p1)
+        old = Visit.objects.get(patient=self.p1)
+        url = reverse("visit_book", args=[self.p1.pk]) + f"?replaces={old.pk}"
+        far = self.today + timedelta(days=35)
+        # both Medicine doctors away for the next 4 weeks: the department's sittings 5 weeks out are offered
+        leaves = [DoctorLeave.objects.create(hospital=self.a, doctor=d, start_date=self.today, end_date=self.today + timedelta(days=28),
+                                             reason="Course") for d in (self.doc, self.doc2)]
+        page = self.client.get(url)
+        self.assertContains(page, "Nothing open in Medicine for 4 weeks")
+        self.assertContains(page, f"schedule={self.s.pk}&amp;date={far:%Y-%m-%d}")
+        # away for 13 weeks: another department's next sitting is offered, labelled with its department
+        DoctorLeave.objects.filter(pk__in=[lv.pk for lv in leaves]).update(end_date=self.today + timedelta(days=91))
+        surgery = Department.objects.create(hospital=self.a, name="Surgery")
+        s3 = DoctorSchedule.objects.create(hospital=self.a, doctor=self.member("drS", self.a, Role.DOCTOR), department=surgery,
+                                           weekday=(self.today + timedelta(days=1)).weekday(), start_time="09:00", end_time="10:00")
+        b_dept = Department.objects.create(hospital=self.b, name="B Clinic")
+        DoctorSchedule.objects.create(hospital=self.b, doctor=self.member("drB", self.b, Role.DOCTOR), department=b_dept,
+                                      weekday=self.today.weekday(), start_time="09:00", end_time="10:00")
+        page = self.client.get(url)
+        self.assertContains(page, "open sittings in other departments")
+        self.assertContains(page, f"schedule={s3.pk}&amp;date={self.today + timedelta(days=1):%Y-%m-%d}&amp;kind=appointment")
+        self.assertContains(page, "Surgery ·")
+        self.assertNotContains(page, "B Clinic")  # never another hospital's sittings
+        # nothing anywhere: the empty message
+        Department.objects.filter(pk=surgery.pk).update(is_active=False)
+        self.assertContains(self.client.get(url), "No sitting of this department in the next 13 weeks")
+
 
 class ConsultationTests(TestCase):
     setUp = VisitTests.setUp  # same hospitals, doctors, sittings and patients
