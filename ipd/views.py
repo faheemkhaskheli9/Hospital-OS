@@ -208,7 +208,7 @@ def medication_order(request, pk):
     if not form.is_valid():
         return _render_admission(request, admission, status=400, med_order_form=form)
     allergy_matches = admission.patient.allergy_matches(form.cleaned_data["medicine"].name)
-    unrecorded = admission.patient.allergy_status_unrecorded
+    unrecorded = admission.patient.allergy_unrecorded_since(admission.admitted_at)
     if unrecorded and request.POST.get("record_nkda") and has_perm(request.membership, "allergy.record"):
         unrecorded = not record_nkda(request, admission.patient)
     if (allergy_matches or unrecorded) and not request.POST.get("confirm_allergy"):

@@ -55,7 +55,13 @@ class Patient(models.Model):
     @property
     def allergy_status_unrecorded(self):
         """Nobody has recorded an allergy or confirmed "no known allergies": the banner's amber state."""
-        return not self.nkda_at and not self.active_allergies.exists()
+        return self.allergy_unrecorded_since(None)
+
+    def allergy_unrecorded_since(self, since):
+        """As `allergy_status_unrecorded`, but a "no known allergies" confirmed before `since` (e.g. the
+        current admission) no longer counts: the patient is asked again for each stay."""
+        confirmed = self.nkda_at and (since is None or self.nkda_at >= since)
+        return not confirmed and not self.active_allergies.exists()
 
     def allergy_matches(self, *names):
         """Active allergies whose substance, or a drug class it belongs to (`ALLERGY_CLASSES`), appears in

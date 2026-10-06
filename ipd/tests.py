@@ -316,6 +316,30 @@ class AdmissionTests(TestCase):
         self.assertEqual(AuditEvent.objects.filter(action="patient.allergy.none").count(), 1)
         self.assertFalse(AuditEvent.objects.filter(action="ipd.medication.allergy_unrecorded").exists())
 
+    def test_nkda_from_before_the_admission_is_asked_again(self):
+        Patient.objects.filter(pk=self.p1.pk).update(nkda_at=timezone.now() - timedelta(days=400), nkda_by=self.doc.user)
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        med = Medicine.objects.create(hospital=self.a, name="Paracetamol", strength="1 g", form="infusion")
+        order_url, data = reverse("medication_order", args=[stay.pk]), {"medicine": med.pk, "dose": "1 g IV", "frequency": "QID"}
+        self.client.force_login(self.doc.user)
+        # the admission page asks again; the patient page (no admission) still shows the old confirmation
+        self.assertContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "Allergy status not confirmed this admission")
+        detail = self.client.get(reverse("patient_detail", args=[self.p1.pk]))
+        self.assertContains(detail, "No known allergies (confirmed")
+        self.assertContains(detail, "Patient asked again: no known allergies")
+        # ordering stops on the stale confirmation, like an unrecorded status
+        page = self.client.post(order_url, data)
+        self.assertContains(page, "Allergy status not recorded this admission.")
+        self.assertContains(page, 'name="record_nkda"')
+        self.assertFalse(MedicationOrder.objects.exists())
+        # asking again from the notice records a fresh confirmation and orders
+        self.assertRedirects(self.client.post(order_url, {**data, "record_nkda": "1"}), reverse("admission_detail", args=[stay.pk]))
+        self.assertTrue(MedicationOrder.objects.exists())
+        self.assertGreaterEqual(Patient.objects.get(pk=self.p1.pk).nkda_at, stay.admitted_at)
+        self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "not confirmed this admission")
+
     def test_mar_warns_on_allergy_recorded_after_order(self):
         self.client.force_login(self.rec.user)
         self.admit(self.p1, self.bed1)

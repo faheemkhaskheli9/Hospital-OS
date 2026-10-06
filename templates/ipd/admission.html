@@ -2,7 +2,7 @@
 {% block title %}Admission · {{ a.patient.mrn }}{% endblock %}
 {% block content %}
 <h1>Admission · <a href="{% url 'patient_detail' a.patient.pk %}">{{ a.patient.mrn }}</a> {{ a.patient.full_name }}</h1>
-{% include "patients/_allergy_banner.html" with patient=a.patient %}
+{% include "patients/_allergy_banner.html" with patient=a.patient since=a.admitted_at %}
 <table>
   <tr><th>Bed</th><td>{{ a.bed }}</td></tr>
   <tr><th>Attending doctor</th><td>{{ a.doctor.user.get_full_name|default:a.doctor.user.get_username }}</td></tr>
@@ -113,7 +113,7 @@
       </div>
     {% elif allergy_unrecorded %}
       <div role="alert" style="color:#8a5a00">
-        <p><strong>Allergy status not recorded.</strong> Ask the patient, then record the allergy or "no known allergies" on the <a href="{% url 'patient_detail' a.patient.pk %}">patient page</a>.</p>
+        <p><strong>Allergy status not recorded{% if a.patient.nkda_at %} this admission{% endif %}.</strong>{% if a.patient.nkda_at %} "No known allergies" was confirmed {{ a.patient.nkda_at|date:"d M Y" }}, before this stay.{% endif %} Ask the patient, then record the allergy or "no known allergies" on the <a href="{% url 'patient_detail' a.patient.pk %}">patient page</a>.</p>
         {% if can_record_allergy %}<p><label><input type="checkbox" name="record_nkda" value="1"> I asked the patient now: no known allergies (record it and order)</label></p>{% endif %}
         <p><label><input type="checkbox" name="confirm_allergy" value="1"> I could not record the allergy status and still want to order it</label></p>
       </div>

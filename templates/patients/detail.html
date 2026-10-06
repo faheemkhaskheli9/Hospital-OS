@@ -29,9 +29,9 @@
   {% endfor %}
 </table>
 {% include "patients/_allergy_banner.html" %}
-{% if can_record_allergy and not patient.active_allergies and not patient.nkda_at %}
+{% if can_record_allergy and not patient.active_allergies %}
   <form method="post" action="{% url 'allergy_none' patient.pk %}">{% csrf_token %}
-    <button>Patient asked: no known allergies</button>
+    <button>Patient asked{% if patient.nkda_at %} again{% endif %}: no known allergies</button>
   </form>
 {% endif %}
 {% if allergy_form %}
