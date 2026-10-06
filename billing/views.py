@@ -156,8 +156,16 @@ class ServiceChargeForm(forms.Form):
 
 class DiscountForm(forms.Form):
     prefix = "discount"  # the payment form on the same page has an `amount` too
-    amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
-    reason = forms.CharField(max_length=200)
+    amount = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False)
+    percent = forms.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal("0.01"), max_value=100, required=False,
+                                 label="or percent", help_text="Of the account's charges before discounts.")
+    reason = forms.CharField(max_length=190)  # room for the " (10%)" the percent adds
+
+    def clean(self):
+        data = super().clean()
+        if (data.get("amount") is None) == (data.get("percent") is None) and not self.errors:
+            raise forms.ValidationError("Enter either an amount or a percent.")
+        return data
 
 
 def _render_account(request, kind, owner, status=200, **forms_):
@@ -229,15 +237,27 @@ def service_add(request, kind, pk):
 @require_perm("billing.adjust")
 @require_POST
 def discount_add(request, kind, pk):
-    """A discount on the account, never more than what is charged, so the bill cannot go below zero."""
+    """A discount on the account, as an amount or a percent of the charges before discounts, never more
+    than what is charged, so the bill cannot go below zero. Discounts above the hospital's cap (all of
+    the account's discounts together) need the admin."""
     with transaction.atomic():  # the account lock keeps two discounts from both passing the check
         owner = _locked_owner(request, kind, pk)
         form = DiscountForm(request.POST)
-        if form.is_valid() and form.cleaned_data["amount"] > (charged := statement(owner)["charged"]):
-            form.add_error("amount", f"The discount cannot exceed the {max(charged, 0)} charged.")
+        if form.is_valid():
+            st = statement(owner)
+            given = -sum((c.amount for c in st["charges"] if c.source == Charge.Source.DISCOUNT and c.cancelled_at is None), Decimal(0))
+            gross, percent, reason = st["charged"] + given, form.cleaned_data["percent"], form.cleaned_data["reason"]
+            amount = form.cleaned_data["amount"] or (gross * percent / 100).quantize(Decimal("0.01"))
+            cap = request.hospital.discount_cap_percent
+            if percent:
+                reason = f"{reason} ({percent.normalize():f}%)"
+            if amount > st["charged"] or amount <= 0:
+                form.add_error(None, f"The discount cannot exceed the {max(st['charged'], 0)} charged.")
+            elif (given + amount) * 100 > gross * cap and not has_perm(request.membership, "billing.discount_over_cap"):
+                form.add_error(None, f"Discounts above {cap}% of this account's {gross} need the hospital admin.")
         if not form.is_valid():
             return _render_account(request, kind, owner, status=400, discount_form=form)
-        charge = _charge(request, kind, owner, Charge.Source.DISCOUNT, form.cleaned_data["reason"], 1, form.cleaned_data["amount"])
+        charge = _charge(request, kind, owner, Charge.Source.DISCOUNT, reason, 1, amount)
         AuditEvent.record(request, "billing.discount.add", charge)
     return redirect("billing_account", kind, pk)
 

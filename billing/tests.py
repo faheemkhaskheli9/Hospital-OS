@@ -337,6 +337,26 @@ class BillingTests(TestCase):
         self.client.post(reverse("visit_status", args=[visit.pk]), {"status": "cancelled"})
         self.assertEqual(self.client.post(service, {"description": "Late", "quantity": 1, "unit_price": "5"}).status_code, 400)
 
+    def test_discount_percent_and_cap_per_role(self):
+        visit = self.book()  # 1500 consultation
+        discount = reverse("billing_discount_add", args=["visit", visit.pk])
+        give = lambda **d: self.client.post(discount, {f"discount-{k}": v for k, v in {"reason": "Welfare", **d}.items()})
+        self.a.discount_cap_percent = 10
+        self.a.save()
+        self.client.force_login(self.member("cash", self.a, Role.BILLING).user)
+        self.assertContains(self.client.get(reverse("billing_account", args=["visit", visit.pk])), "above 10% of the account need")
+        self.assertEqual(give().status_code, 400)  # neither amount nor percent
+        self.assertEqual(give(amount="10", percent="5").status_code, 400)  # both
+        self.assertEqual(give(percent="10").status_code, 302)
+        off = visit.charges.get(source="discount")
+        self.assertEqual((off.amount, off.description), (Decimal("-150.00"), "Welfare (10%)"))
+        self.assertContains(give(amount="1"), "need the hospital admin", status_code=400)  # 151 of 1500 is over the cap
+        self.client.force_login(self.admin.user)  # the admin may go above it, never above the bill
+        self.assertEqual(give(percent="100").status_code, 400)  # 1500 more than the 1350 left
+        self.assertEqual(give(amount="500", reason="Board approved").status_code, 302)
+        self.assertEqual(visit.charges.filter(source="discount").count(), 2)
+        self.assertEqual(AuditEvent.objects.filter(action="billing.discount.add").count(), 2)
+
     def test_service_catalogue_fixes_the_price(self):
         tariffs = reverse("billing_tariffs")
         add = lambda name, price: self.client.post(tariffs, {"action": "add_service", "name": name, "price": price})

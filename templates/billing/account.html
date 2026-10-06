@@ -65,6 +65,7 @@
 {% endif %}
 {% if can_adjust %}
   <h2>Give a discount</h2>
+  {% if request.hospital.discount_cap_percent < 100 %}<p>Discounts above {{ request.hospital.discount_cap_percent }}% of the account need the hospital admin.</p>{% endif %}
   <form method="post" action="{% url 'billing_discount_add' kind owner.pk %}">{% csrf_token %}
     {{ discount_form.as_p }}
     <button>Add discount</button>

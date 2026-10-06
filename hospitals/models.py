@@ -18,6 +18,8 @@ class Hospital(models.Model):
     currency = models.CharField(max_length=3, default="PKR", help_text="ISO code shown on charges and bills.")
     allergy_recheck_months = models.PositiveSmallIntegerField(
         default=12, help_text='Ask outpatients again when "no known allergies" is older than this; 0 = never.')
+    discount_cap_percent = models.PositiveSmallIntegerField(
+        default=100, help_text="Billing officers may discount up to this percent of an account's charges; above it only the admin. 100 = no cap.")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

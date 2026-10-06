@@ -12,10 +12,13 @@ class HospitalSettingsForm(forms.ModelForm):
     allergy_recheck_months = forms.IntegerField(
         min_value=0, max_value=120, label="Re-ask allergies after (months)",
         help_text='Outpatients are asked again when "no known allergies" is older than this; 0 = never.')
+    discount_cap_percent = forms.IntegerField(
+        min_value=0, max_value=100, label="Discount cap (% of the account)",
+        help_text="Billing officers may discount up to this share of an account's charges; above it only the admin. 100 = no cap.")
 
     class Meta:
         model = Hospital
-        fields = ["currency", "allergy_recheck_months"]
+        fields = ["currency", "allergy_recheck_months", "discount_cap_percent"]
 
     def __init__(self, *args, currency_locked=False, **kwargs):
         super().__init__(*args, **kwargs)
