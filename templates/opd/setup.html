@@ -51,17 +51,18 @@
   <button type="submit" name="form" value="leave">Add leave</button>
 </form>
 <table>
-  <tr><th>Doctor</th><th>From</th><th>To</th><th>Reason</th><th>Still booked</th><th></th></tr>
+  <tr><th>Doctor</th><th>From</th><th>To</th><th>Reason</th><th>Entered</th><th>Still booked</th><th></th></tr>
   {% for leave, booked in leaves %}
     <tr>
       <td>{% if leave.doctor %}{{ leave.doctor.user.get_full_name|default:leave.doctor.user.get_username }}{% else %}All doctors{% endif %}</td>
       <td>{{ leave.start_date|date:"d M Y" }}</td><td>{{ leave.end_date|date:"d M Y" }}</td>
       <td>{{ leave.reason }}</td>
+      <td>{{ leave.created_at|date:"d M Y" }} {% if leave.doctor and leave.created_by_id == leave.doctor.user_id %}<strong>by the doctor</strong>{% else %}by {{ leave.created_by|default:"—" }}{% endif %}</td>
       <td>{% if booked %}<a href="{% url 'opd_queue' %}?rebook=1"><strong>{{ booked }} patient{{ booked|pluralize }} to rebook</strong></a>{% else %}—{% endif %}</td>
       <td><form method="post" action="{% url 'leave_delete' leave.pk %}">{% csrf_token %}<button type="submit">Remove</button></form></td>
     </tr>
   {% empty %}
-    <tr><td colspan="6">No upcoming leave.</td></tr>
+    <tr><td colspan="7">No upcoming leave.</td></tr>
   {% endfor %}
 </table>
 {% endblock %}

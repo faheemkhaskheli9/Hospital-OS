@@ -236,7 +236,14 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Removal is POST `remove=<pk>`, looked up with `hospital` and `doctor=request.membership`, so another doctor's leave, a holiday (no doctor) or another hospital's row is 404; a non-numeric value 400. Holidays stay admin-only on `/opd/setup/`; the admin page still lists and removes everyone's leave, including what doctors entered
   - Same audit events as the admin path: `opd.leave.add` and `opd.leave.delete` (object = the leave; actor = the doctor)
   - Tests (`opd/tests.py`, +1 `test_doctor_enters_and_removes_own_leave_only`): nav link; a forged `doctor` is ignored and the leave is the signed-in doctor's (hospital, created_by, audit); the row counts the booked patient; bad range refused; reception can no longer book that sitting; another doctor's leave, a holiday and another hospital's leave are hidden and 404 on remove; "x" 400; own removal audited; receptionist and admin 403. Suite: 103 tests (2 skipped on SQLite)
-  - Not covered yet: no approval step (a doctor's leave closes their sittings at once, as the admin's does); the admin is not notified of new leave (it shows on `/opd/setup/` with who created it in the audit log); a doctor cannot edit leave (remove and re-add)
+  - Not covered yet: no approval step (a doctor's leave closes their sittings at once, as the admin's does); the admin is not notified of new leave (it shows on `/opd/setup/` with who created it in the audit log) — doctor-entered rows marked on `/opd/setup/` 2026-10-06 (see "Admin sees leave doctors enter"); a doctor cannot edit leave (remove and re-add)
+- [x] **Admin sees leave doctors enter** (branch `main`, 2026-10-06)
+  - Why: since doctors enter their own leave, a doctor's leave closes their sittings at once, and the admin's OPD setup page listed it exactly like leave the admin had typed. The admin planning sittings and cover could not tell which rows were new to them without opening the audit log
+  - No model, migration, URL or permission change: a doctor-entered row is already recognisable as `created_by` = the doctor's own user (`/opd/my-leave/` always stores it that way)
+  - `/opd/setup/` leave table gains an **Entered** column: the date entered and either a bold "by the doctor" (the row's doctor entered it) or "by <username>" (the admin or whoever entered it; "—" when the creator's account is gone). `opd.views.setup` adds `created_by` to the leave query's `select_related`, so the column costs no extra queries
+  - No new audit event (`opd.leave.add` already records the author)
+  - Tests (`opd/tests.py`, `test_doctor_enters_and_removes_own_leave_only` extended): with the doctor's own leave, an admin-entered leave of another doctor and an admin-entered holiday, the admin's setup page shows "by the doctor" exactly once and "by boss" twice; another hospital's row is not listed. Suite: 105 tests (2 skipped on SQLite)
+  - Not covered yet: no "new since your last visit" highlight or count in the header (the admin has to open the setup page); no notification (no email/SMS gateway); no approval step
 
 ## Milestone 3 — IPD
 - [x] **Wards, rooms, beds; bed board** (branch `feat/m1-foundation`, 2026-10-03)
@@ -516,8 +523,8 @@ All PRD milestones are done. Next work, ranked by patient-safety and daily-use v
 12. [x] **Restrict hand-priced "Other" services** — "Other" (typed name and price) needs `billing.adjust`; reception bills from the service list only (Milestone 6, 2026-10-06)
 13. [ ] **Void an invoice with a credit note** — an issued invoice can never be corrected, and a discount after the last invoice becomes a negative "invoice"; add a numbered credit note that reverses one invoice (Milestone 6 gap, added 2026-10-06)
 14. [ ] **Offboarding: deactivate and purge after export** — item 7 exports a hospital but leaves its rows; a reviewed `purge_hospital` (refuses without a recent `hospital.export` event, deletes children first, keeps a tombstone audit row) completes offboarding (Milestone 7 gap, added 2026-10-06)
-15. [ ] **Admin sees leave doctors enter** — item 6 closes sittings at once with no notice to the admin; mark doctor-entered leave on `/opd/setup/` ("entered by the doctor") so reception planning is not surprised (Milestone 2 gap, added 2026-10-06)
+15. [x] **Admin sees leave doctors enter** — `/opd/setup/` leave rows show when and by whom they were entered, doctor-entered ones in bold "by the doctor" (Milestone 2, 2026-10-06)
 16. [ ] **Hospital settings page for the hospital admin** — currency and the allergy re-check window are only editable by the platform operator in Django admin; a small `/settings/` form (admin role, audited) lets each hospital own them (Milestone 1 gap, added 2026-10-06)
 17. [x] **Old NKDA shown amber outside the prescribing form** — the consultation and patient pages pass the OPD re-check window to the allergy banner (Milestone 1, 2026-10-06)
 
-Order of work from 2026-10-06 (patient safety, then money, then planning): 11, 12, 17, 15, 13, 16, 10, 14; 8 waits for a retention period from the owner. Next up: 15.
+Order of work from 2026-10-06 (patient safety, then money, then planning): 11, 12, 17, 15, 13, 16, 10, 14; 8 waits for a retention period from the owner. Next up: 13.

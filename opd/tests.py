@@ -245,10 +245,17 @@ class VisitTests(TestCase):
         self.assertContains(self.book(self.p2), "Conference")
 
         # another doctor's leave, a holiday and another hospital's leave are not listed and cannot be removed
-        others = [DoctorLeave.objects.create(hospital=self.a, doctor=self.doc2, start_date=week, end_date=week, reason="Other doc"),
-                  DoctorLeave.objects.create(hospital=self.a, start_date=week, end_date=week, reason="Eid"),
+        boss = self.member("boss", self.a, Role.ADMIN)
+        others = [DoctorLeave.objects.create(hospital=self.a, doctor=self.doc2, start_date=week, end_date=week, reason="Other doc",
+                                             created_by=boss.user),
+                  DoctorLeave.objects.create(hospital=self.a, start_date=week, end_date=week, reason="Eid", created_by=boss.user),
                   DoctorLeave.objects.create(hospital=self.b, doctor=self.member("drB", self.b, Role.DOCTOR), start_date=week,
                                              end_date=week, reason="B leave")]
+        # the admin's setup page marks only the leave the doctor entered; the rest show who entered them
+        self.client.force_login(boss.user)
+        setup = self.client.get(reverse("opd_setup"))
+        self.assertContains(setup, "<strong>by the doctor</strong>", count=1)
+        self.assertContains(setup, "by boss", count=2)
         self.client.force_login(self.doc.user)
         page = self.client.get(url)
         for other in others:
@@ -259,7 +266,7 @@ class VisitTests(TestCase):
         self.assertFalse(DoctorLeave.objects.filter(pk=leave.pk).exists())
         self.assertTrue(AuditEvent.objects.filter(action="opd.leave.delete", object_id=str(leave.pk)).exists())
         # other roles cannot use the page
-        for user in (self.rec.user, self.member("boss", self.a, Role.ADMIN).user):
+        for user in (self.rec.user, boss.user):
             self.client.force_login(user)
             self.assertEqual(self.client.get(url).status_code, 403)
 

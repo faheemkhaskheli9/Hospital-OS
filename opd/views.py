@@ -283,7 +283,7 @@ def setup(request):
         "leave_form": leave_form,
         # past leave is kept for the record but not listed; each row counts the patients still booked in it
         "leaves": [(leave, leave.waiting_visits().count()) for leave in DoctorLeave.objects.filter(
-            hospital=request.hospital, end_date__gte=timezone.localdate()).select_related("doctor__user")],
+            hospital=request.hospital, end_date__gte=timezone.localdate()).select_related("doctor__user", "created_by")],
     })
 
 
