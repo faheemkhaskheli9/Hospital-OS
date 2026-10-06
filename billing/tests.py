@@ -243,10 +243,9 @@ class BillingTests(TestCase):
         discount = reverse("billing_discount_add", args=["visit", visit.pk])
         cancel = lambda c, reason="Waived": self.client.post(reverse("billing_charge_cancel", args=[c.pk]), {"reason": reason})
 
-        self.client.force_login(self.rec.user)  # reception adds services but cannot discount or write off
-        self.assertEqual(self.client.post(service, {"description": "Dressing", "quantity": 2, "unit_price": "250"}).status_code, 302)
-        self.assertEqual(self.client.post(service, {"description": "Free", "quantity": 1, "unit_price": "0"}).status_code, 400)
-        self.assertEqual(self.client.post(service, {"description": "", "quantity": 1, "unit_price": "5"}).status_code, 400)
+        self.client.force_login(self.rec.user)  # reception adds listed services but cannot discount or write off
+        listed = Service.objects.create(hospital=self.a, name="Dressing", price=Decimal("250"))
+        self.assertEqual(self.client.post(service, {"service": listed.pk, "quantity": 2}).status_code, 302)
         dressing = visit.charges.get(source="service")
         self.assertEqual((dressing.amount, dressing.created_by), (Decimal("500"), self.rec.user))
         self.assertNotContains(self.client.get(url), "Give a discount")
@@ -254,6 +253,9 @@ class BillingTests(TestCase):
         self.assertEqual(cancel(fee).status_code, 403)
 
         self.client.force_login(self.member("cash", self.a, Role.BILLING).user)
+        # a hand-priced ("Other") service still needs a name and a price above 0
+        self.assertEqual(self.client.post(service, {"description": "Free", "quantity": 1, "unit_price": "0"}).status_code, 400)
+        self.assertEqual(self.client.post(service, {"description": "", "quantity": 1, "unit_price": "5"}).status_code, 400)
         self.assertEqual(self.client.post(discount, {"discount-amount": "2000.01", "discount-reason": "Too much"}).status_code, 400)
         self.assertEqual(self.client.post(discount, {"discount-amount": "300", "discount-reason": ""}).status_code, 400)
         self.assertEqual(self.client.post(discount, {"discount-amount": "300", "discount-reason": "Welfare"}).status_code, 302)
@@ -319,6 +321,18 @@ class BillingTests(TestCase):
         for pk in (b_service.pk, free.pk):  # another hospital's, or priced 0 (not charged)
             self.assertEqual(self.client.post(charge_url, {"service": pk, "quantity": 1}).status_code, 400)
         self.assertEqual(self.client.post(charge_url, {"service": "", "quantity": 1, "unit_price": "5"}).status_code, 400)  # unlisted needs a name
+        # pricing by hand is an adjustment: the receptionist has no "Other" and a forged one is refused
+        page = self.client.get(url)
+        self.assertNotContains(page, "Other (describe")
+        self.assertNotContains(page, 'name="unit_price"')
+        other = {"service": "", "description": "Dressing", "quantity": 1, "unit_price": "5"}
+        self.assertEqual(self.client.post(charge_url, other).status_code, 400)
+        self.assertEqual(visit.charges.filter(source="service").count(), 1)
+        self.client.force_login(self.member("cash", self.a, Role.BILLING).user)  # billing officers keep it
+        self.assertContains(self.client.get(url), "Other (describe")
+        self.assertEqual(self.client.post(charge_url, other).status_code, 302)
+        self.assertEqual(visit.charges.get(description="Dressing").unit_price, Decimal("5"))
+        self.client.force_login(self.rec.user)
 
         self.client.force_login(self.admin.user)
         self.client.post(tariffs, {"action": "toggle_service", "pk": ecg.pk})  # retired: off the picker, posted charge unchanged

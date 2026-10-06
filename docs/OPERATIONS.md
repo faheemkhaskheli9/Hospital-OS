@@ -15,7 +15,12 @@ python manage.py onboard_hospital "City General Hospital" CGH cityadmin [--curre
   carry it), so agree on it with the hospital first.
 - The new admin then signs in and sets up the hospital in order: `/staff/`,
   `/opd/setup/`, `/ipd/setup/`, `/lab/setup/`, `/pharmacy/medicines/`,
-  `/billing/tariffs/`.
+  `/billing/tariffs/`. List the services reception may bill under Tariffs:
+  only admins and billing officers can bill a hand-priced "Other" service.
+- **Allergy re-check window**: an outpatient's "no known allergies" older than
+  `allergy_recheck_months` (default 12; `0` = never) is asked again before
+  prescribing. Agree it with the hospital's clinical lead and set it on the
+  hospital in Django `/admin/`.
 
 ## Database roles (row-level security)
 Tenant tables have PostgreSQL row-level security (hospitals migration `0003`):

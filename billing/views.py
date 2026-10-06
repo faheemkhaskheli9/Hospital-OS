@@ -125,23 +125,27 @@ def _locked_owner(request, kind, pk):
 
 class ServiceChargeForm(forms.Form):
     """A listed service brings its own name and price (the hand-typed ones are ignored), so the same
-    service is always billed at the same price. Anything not listed is described and priced by hand."""
+    service is always billed at the same price. Anything not listed is described and priced by hand,
+    by staff who may adjust bills (`can_price`); everyone else bills from the list only."""
     service = forms.ModelChoiceField(queryset=Service.objects.none(), required=False, empty_label="Other (describe and price below)")
     description = forms.CharField(max_length=200, required=False, help_text="e.g. Registration fee, Dressing, ECG")
     quantity = forms.IntegerField(min_value=1, max_value=1000, initial=1)
     unit_price = forms.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False)
 
-    def __init__(self, *args, hospital, **kwargs):
+    def __init__(self, *args, hospital, can_price, **kwargs):
         super().__init__(*args, **kwargs)
         # price 0 means "not charged", as for every tariff
         self.fields["service"].queryset = Service.objects.filter(hospital=hospital, is_active=True, price__gt=0)
+        if not can_price:  # pricing by hand is an adjustment: without billing.adjust, listed services only
+            self.fields["service"].required, self.fields["service"].empty_label = True, None
+            del self.fields["description"], self.fields["unit_price"]
 
     def clean(self):
         data = super().clean()
         if service := data.get("service"):
             data["description"], data["unit_price"] = service.name, service.price
             self.errors.pop("unit_price", None)
-        else:
+        elif "unit_price" in self.fields:
             for field in ("description", "unit_price"):
                 if data.get(field) in (None, "") and field not in self.errors:
                     self.add_error(field, "Required unless a listed service is picked.")
@@ -159,7 +163,8 @@ def _render_account(request, kind, owner, status=200, **forms_):
     return render(request, "billing/account.html", {
         **st, "kind": kind, "owner": owner, "patient": owner.patient, "open_stay": is_open_stay(owner),
         "invoices": owner.invoices.all(), "form": forms_.get("form") or PaymentForm(owner=owner),
-        "service_form": forms_.get("service_form") or ServiceChargeForm(hospital=request.hospital), "discount_form": forms_.get("discount_form") or DiscountForm(),
+        "service_form": forms_.get("service_form") or ServiceChargeForm(
+            hospital=request.hospital, can_price=has_perm(request.membership, "billing.adjust")), "discount_form": forms_.get("discount_form") or DiscountForm(),
         "can_collect": has_perm(request.membership, "billing.collect"),
         "can_adjust": has_perm(request.membership, "billing.adjust"),
         "closed_visit": kind == "visit" and owner.status == Visit.Status.CANCELLED,
@@ -209,7 +214,8 @@ def service_add(request, kind, pk):
         owner = _locked_owner(request, kind, pk)
         if kind == "visit" and owner.status == Visit.Status.CANCELLED:
             return HttpResponseBadRequest("This visit was cancelled.")
-        form = ServiceChargeForm(request.POST, hospital=request.hospital)
+        form = ServiceChargeForm(request.POST, hospital=request.hospital,
+                                 can_price=has_perm(request.membership, "billing.adjust"))
         if not form.is_valid():
             return _render_account(request, kind, owner, status=400, service_form=form)
         d = form.cleaned_data
