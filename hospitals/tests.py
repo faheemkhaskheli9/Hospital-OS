@@ -1,11 +1,15 @@
+import json
+import os
 import re
 from datetime import timedelta
 from importlib import import_module
 from io import StringIO
+from tempfile import TemporaryDirectory
 from unittest import skipUnless
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
+from django.core import serializers
 from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connection, transaction
 from django.test import RequestFactory, TestCase
@@ -182,6 +186,49 @@ class OnboardHospitalTests(TestCase):
                 self.onboard(*args)
         self.assertEqual(Hospital.objects.count(), 2)
         self.assertFalse(User.objects.filter(username="x").exists())
+
+
+class ExportHospitalTests(TestCase):
+    def test_exports_one_hospital_only_without_passwords_and_never_overwrites(self):
+        from opd.models import Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
+
+        a, b = Hospital.objects.create(name="Alpha", mrn_prefix="A"), Hospital.objects.create(name="Beta", mrn_prefix="B")
+        for hospital in (a, b):  # the same chain in both, down to a child table with no hospital column
+            doctor = Membership.objects.create(user=User.objects.create_user(f"dr{hospital.mrn_prefix}", password="pw-Long-enough-1"),
+                                               hospital=hospital, role=Role.DOCTOR)
+            schedule = DoctorSchedule.objects.create(hospital=hospital, doctor=doctor, weekday=0, start_time="09:00", end_time="10:00",
+                                                     department=Department.objects.create(hospital=hospital, name="Medicine"))
+            patient = Patient.objects.create(hospital=hospital, mrn=f"{hospital.mrn_prefix}-1", full_name=f"Pat {hospital.mrn_prefix}", sex="F")
+            visit = Visit.objects.create(hospital=hospital, patient=patient, schedule=schedule, date=timezone.localdate(), token=1, kind="walk_in")
+            PrescriptionItem.objects.create(prescription=Prescription.objects.create(hospital=hospital, visit=visit),
+                                            medicine=f"{hospital.mrn_prefix}-med", dose="1 tab", frequency="OD", duration_days=3)
+
+        with TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "alpha.json")
+            out = StringIO()
+            call_command("export_hospital", "a", path, stdout=out)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            rows = json.loads(text)
+            self.assertEqual(len(list(serializers.deserialize("json", text))), len(rows))  # loadable Django fixture format
+            with self.assertRaises(CommandError):  # never overwrites
+                call_command("export_hospital", "A", path, stdout=StringIO())
+            self.assertEqual(os.path.getsize(path), len(text.encode()))
+        with self.assertRaises(CommandError):
+            call_command("export_hospital", "ZZ", os.path.join(tmp, "none.json"), stdout=StringIO())
+
+        by_model = {}
+        for row in rows:
+            by_model.setdefault(row["model"], []).append(row)
+        self.assertEqual([r["pk"] for r in by_model["hospitals.hospital"]], [a.pk])
+        self.assertEqual([r["fields"]["username"] for r in by_model["auth.user"]], ["drA"])
+        self.assertNotIn("password", by_model["auth.user"][0]["fields"])
+        self.assertEqual([r["fields"]["full_name"] for r in by_model["patients.patient"]], ["Pat A"])
+        self.assertEqual([r["fields"]["medicine"] for r in by_model["opd.prescriptionitem"]], ["A-med"])
+        self.assertTrue(all(r["fields"]["hospital"] == a.pk for r in rows if "hospital" in r["fields"]))
+        self.assertIn("opd.prescriptionitem: 1", out.getvalue())
+        self.assertTrue(AuditEvent.objects.filter(hospital=a, action="hospital.export", actor=None).exists())
+        self.assertFalse(AuditEvent.objects.filter(hospital=b, action="hospital.export").exists())
 
 
 class RowLevelSecurityTests(TestCase):

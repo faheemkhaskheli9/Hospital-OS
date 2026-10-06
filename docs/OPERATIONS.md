@@ -72,6 +72,27 @@ Restoring one hospital alone is not supported: tenants share tables, so a
 full restore rolls back every hospital. For one hospital's mistake, restore to
 a scratch database and copy the needed rows by hand.
 
+## Export one hospital (offboarding, data requests)
+A per-hospital `pg_dump` is impossible (shared tables), so one hospital's data
+leaves as a Django fixture:
+```bash
+python manage.py export_hospital CGH cgh-export-2026-10-06.json
+```
+- Takes the hospital's MRN prefix. Writes the hospital row, its staff accounts
+  (username, name, email, active, joined — **no password hashes**), memberships
+  and every row of every tenant table, including the audit log, then prints a
+  count per table. Read-only apart from one `hospital.export` audit event.
+- Never overwrites: an existing file name is refused.
+- The file holds patient records. Treat it like a backup: encrypted, handed
+  over through an agreed secure channel, deleted from the server afterwards.
+- The format is Django's JSON fixture format, readable by
+  `python manage.py loaddata` on an empty database of the same code version.
+  Accounts load with no password and cannot sign in until one is set
+  (`python manage.py changepassword <username>`).
+- Exporting does not deactivate or delete the hospital. Deactivate it in
+  `/admin/` (`is_active` off) to stop sign-ins; deleting its rows is a separate,
+  deliberate step (not automated).
+
 ## Restore drill (monthly)
 Do steps 2-3 against a scratch database from last night's dump, then compare
 counts with production:

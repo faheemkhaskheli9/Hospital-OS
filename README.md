@@ -86,7 +86,8 @@ python -m venv .venv
 .venv/Scripts/python manage.py onboard_hospital "Demo Hospital" DEMO admin   # prints admin's password
 .venv/Scripts/python manage.py runserver
 ```
-Sign in as `admin` and open `/`. Onboarding, backups and restore:
+Sign in as `admin` and open `/`. Onboarding, backups, restore and exporting one
+hospital's data:
 [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Test
