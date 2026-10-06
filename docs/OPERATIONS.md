@@ -97,8 +97,30 @@ python manage.py export_hospital CGH cgh-export-2026-10-06.json
   Accounts load with no password and cannot sign in until one is set
   (`python manage.py changepassword <username>`).
 - Exporting does not deactivate or delete the hospital. Deactivate it in
-  `/admin/` (`is_active` off) to stop sign-ins; deleting its rows is a separate,
-  deliberate step (not automated).
+  `/admin/` (`is_active` off) to stop sign-ins; deleting its rows is the
+  separate step below.
+
+## Purge one hospital (end of offboarding)
+Deletes a leaving hospital's records from the shared database. It cannot be
+undone except from a backup, so agree it in writing with the hospital first,
+and check that local law lets you delete its medical records rather than keep
+them for a retention period.
+1. Deactivate the hospital in `/admin/` (`is_active` off), so no one can
+   work in it.
+2. Export it (above) and confirm the hospital has received the file.
+3. Dry run: `python manage.py purge_hospital CGH` prints the rows per table
+   that would go and deletes nothing.
+4. Purge: `python manage.py purge_hospital CGH --confirm CGH`.
+
+The command refuses while the hospital is active, without a `hospital.export`
+in the last 7 days, or when any staff member has an audit event after the last
+export (export again). Everything goes in one transaction, which rolls back if
+any row elsewhere still points at a deleted one. **Kept** as the tombstone: the
+inactive hospital row, its audit log (who touched which record and when, no
+clinical content) and a `hospital.purge` event. Staff accounts are kept too
+(they may work at other hospitals); deactivate any that no longer need to sign
+in. Last night's backups still hold the purged rows until they age out of
+retention.
 
 ## Restore drill (monthly)
 Do steps 2-3 against a scratch database from last night's dump, then compare

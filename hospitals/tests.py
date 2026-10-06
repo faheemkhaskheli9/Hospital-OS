@@ -11,7 +11,7 @@ from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core import serializers
 from django.core.management import CommandError, call_command
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -261,6 +261,85 @@ class ExportHospitalTests(TestCase):
         self.assertIn("opd.prescriptionitem: 1", out.getvalue())
         self.assertTrue(AuditEvent.objects.filter(hospital=a, action="hospital.export", actor=None).exists())
         self.assertFalse(AuditEvent.objects.filter(hospital=b, action="hospital.export").exists())
+
+
+class PurgeHospitalTests(TestCase):
+    def test_purge_needs_deactivation_fresh_export_and_confirmation_and_keeps_tombstone(self):
+        from billing.models import Charge
+        from opd.models import Consultation, Department, DoctorSchedule, Prescription, PrescriptionItem, Visit
+
+        a, b = Hospital.objects.create(name="Alpha", mrn_prefix="A"), Hospital.objects.create(name="Beta", mrn_prefix="B")
+        for hospital in (a, b):  # PROTECT chains in both, incl. a self-reference and a child with no hospital column
+            doctor = Membership.objects.create(user=User.objects.create_user(f"dr{hospital.mrn_prefix}", password="pw-Long-enough-1"),
+                                               hospital=hospital, role=Role.DOCTOR)
+            schedule = DoctorSchedule.objects.create(hospital=hospital, doctor=doctor, weekday=0, start_time="09:00", end_time="10:00",
+                                                     department=Department.objects.create(hospital=hospital, name="Medicine"))
+            patient = Patient.objects.create(hospital=hospital, mrn=f"{hospital.mrn_prefix}-1", full_name=f"Pat {hospital.mrn_prefix}", sex="F")
+            visit = Visit.objects.create(hospital=hospital, patient=patient, schedule=schedule, date=timezone.localdate(), token=1, kind="walk_in")
+            first = Consultation.objects.create(hospital=hospital, visit=visit, complaint="Fever")
+            Consultation.objects.create(hospital=hospital, visit=visit, complaint="Fever, cough", corrects=first, correction_reason="typo")
+            PrescriptionItem.objects.create(prescription=Prescription.objects.create(hospital=hospital, visit=visit),
+                                            medicine="Paracetamol", dose="1 tab", frequency="OD", duration_days=3)
+            Charge.objects.create(hospital=hospital, patient=patient, visit=visit, source="service", description="ECG",
+                                  quantity=1, unit_price=500)
+            AuditEvent.objects.create(hospital=hospital, actor=doctor.user, action="patient.view",
+                                      object_type="patients.patient", object_id=str(patient.pk))
+        b_counts = {m: m.objects.filter(**({"prescription__hospital": b} if m is PrescriptionItem else {"hospital": b})).count()
+                    for m in (Membership, Patient, Visit, Consultation, PrescriptionItem, Charge, AuditEvent)}
+
+        def purge(*args):
+            out = StringIO()
+            call_command("purge_hospital", *args, stdout=out)
+            return out.getvalue()
+
+        with self.assertRaisesMessage(CommandError, "still active"):
+            purge("A", "--confirm", "A")
+        Hospital.objects.filter(pk=a.pk).update(is_active=False)
+        with self.assertRaisesMessage(CommandError, "run export_hospital first"):
+            purge("A", "--confirm", "A")
+        with TemporaryDirectory() as tmp:
+            call_command("export_hospital", "A", os.path.join(tmp, "1.json"), stdout=StringIO())
+            export = AuditEvent.objects.get(hospital=a, action="hospital.export")
+            # staff activity after the export makes it stale
+            late = AuditEvent.objects.create(hospital=a, actor=User.objects.get(username="drA"), action="patient.view",
+                                             object_type="patients.patient", object_id="1")
+            AuditEvent.objects.filter(pk=late.pk).update(at=export.at + timedelta(microseconds=1))
+            with self.assertRaisesMessage(CommandError, "export it again"):
+                purge("A", "--confirm", "A")
+            call_command("export_hospital", "A", os.path.join(tmp, "2.json"), stdout=StringIO())
+        # an export older than a week is refused
+        AuditEvent.objects.filter(hospital=a, action="hospital.export").update(at=timezone.now() - timedelta(days=8))
+        with self.assertRaisesMessage(CommandError, "last 7 days"):
+            purge("A", "--confirm", "A")
+        AuditEvent.objects.filter(hospital=a, action="hospital.export").update(at=timezone.now())
+
+        # without (or with a wrong) confirmation it is a dry run
+        for args in (("a",), ("a", "--confirm", "B")):
+            output = purge(*args)
+            self.assertIn("Dry run", output)
+            self.assertIn("opd.consultation: 2", output)
+        self.assertEqual(Patient.objects.filter(hospital=a).count(), 1)
+
+        output = purge("a", "--confirm", "a")
+        self.assertIn("Purged Alpha", output)
+        self.assertIn("opd.prescriptionitem: 1", output)
+        for model in (Membership, Patient, Visit, Consultation, Charge):
+            self.assertFalse(model.objects.filter(hospital=a).exists(), model)
+        self.assertFalse(PrescriptionItem.objects.filter(prescription__hospital=a).exists())
+        # the tombstone: the inactive hospital row, its audit log and a purge event; staff accounts stay
+        a.refresh_from_db()
+        self.assertFalse(a.is_active)
+        self.assertTrue(AuditEvent.objects.filter(hospital=a, action="patient.view").exists())
+        self.assertTrue(AuditEvent.objects.filter(hospital=a, action="hospital.purge", actor=None).exists())
+        self.assertTrue(User.objects.filter(username="drA").exists())
+        # the guard the purge relies on: deleting a parent alone is caught before commit
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Patient.objects.filter(hospital=b)._raw_delete("default")
+            connection.check_constraints()
+        # Beta is untouched
+        for model, n in b_counts.items():
+            filt = {"prescription__hospital": b} if model is PrescriptionItem else {"hospital": b}
+            self.assertEqual(model.objects.filter(**filt).count(), n, model)
 
 
 class RowLevelSecurityTests(TestCase):
