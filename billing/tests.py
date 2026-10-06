@@ -14,7 +14,7 @@ from opd.models import Department, DoctorSchedule, Prescription, PrescriptionIte
 from patients.models import Patient
 from pharmacy.models import Batch, Medicine, StockMovement
 
-from .models import Charge, CreditNote, Invoice, Payment, Service, bed_nights
+from .models import Charge, CreditNote, Invoice, Payment, Service, TillClose, bed_nights
 
 User = get_user_model()
 Role = Membership.Role
@@ -430,6 +430,45 @@ class BillingTests(TestCase):
             payment.delete()
         with self.assertRaises(IntegrityError), transaction.atomic():
             Payment.objects.create(hospital=self.a, patient=self.patient, visit=visit, kind="payment", method="cash", amount=0, number=99)
+
+    def test_till_close_per_cashier(self):
+        visit = self.book()
+        self.pay("visit", visit.pk, kind="payment", amount="1000")  # receptionist, cash
+        cash = self.member("cash", self.a, Role.BILLING).user
+        self.client.force_login(cash)
+        self.pay("visit", visit.pk, kind="payment", method="card", amount="700.50")  # card: not in the drawer
+        self.pay("visit", visit.pk, kind="refund", amount="200.50")  # cash out
+        till = reverse("billing_till")
+
+        for user in (self.doc.user, self.admin.user):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(till).status_code, 403)
+
+        self.client.force_login(self.rec.user)
+        self.assertEqual(self.client.get(till).context["expected"], Decimal("1000"))
+        self.assertContains(self.client.post(till, {"counted": "990"}), "differs from the expected 1000", status_code=400)
+        self.assertEqual(self.client.post(till, {"counted": "-1"}).status_code, 400)
+        self.assertFalse(TillClose.objects.exists())
+        self.assertRedirects(self.client.post(till, {"counted": "990", "reason": "Gave change twice"}), till)
+        close = TillClose.objects.get()
+        self.assertEqual((close.cashier, close.opened_at, close.expected, close.difference), (self.rec.user, None, Decimal("1000"), Decimal("-10")))
+        # the next shift starts from this close
+        self.assertEqual(self.client.get(till).context["expected"], 0)
+        self.assertRedirects(self.client.post(till, {"counted": "0"}), till)  # no difference, no reason needed
+        self.assertEqual(TillClose.objects.first().opened_at, close.closed_at)
+
+        self.client.force_login(cash)
+        self.assertEqual(self.client.get(till).context["expected"], Decimal("-200.50"))  # only their own cash
+        self.assertRedirects(self.client.post(till, {"counted": "0", "reason": "Refund paid from the float"}), till)
+        self.assertEqual(AuditEvent.objects.filter(action="billing.till.close").count(), 3)
+        report = self.client.get(reverse("billing_cash_report"))
+        self.assertEqual(len(report.context["till_closes"]), 3)
+        self.assertContains(report, "Gave change twice")
+
+        with self.assertRaises(ValueError):
+            close.save()
+        with self.assertRaises(ValueError):
+            close.delete()
 
     def test_census_and_revenue_report(self):
         at = lambda days_ago, hour: timezone.make_aware(datetime.combine(self.today - timedelta(days=days_ago), time(hour)))

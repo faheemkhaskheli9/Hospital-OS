@@ -246,6 +246,35 @@ class Payment(AppendOnly):
         return -self.amount if self.kind == self.Kind.REFUND else self.amount
 
 
+class TillClose(AppendOnly):
+    """A cashier closes their shift: the cash they count against the cash the system expects (their
+    cash payments and deposits minus cash refunds since their previous close). Append-only; a wrong
+    count is explained by the next close."""
+
+    hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="till_closes")
+    cashier = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    opened_at = models.DateTimeField(null=True, blank=True)  # the previous close; empty for the first one
+    closed_at = models.DateTimeField()
+    expected = models.DecimalField(max_digits=12, decimal_places=2)
+    counted = models.DecimalField(max_digits=12, decimal_places=2)
+    reason = models.CharField(max_length=200, blank=True)  # required when counted != expected
+
+    class Meta:
+        ordering = ["-closed_at", "-pk"]
+
+    @property
+    def difference(self):
+        return self.counted - self.expected
+
+
+def till_expected(hospital, cashier, since, until):
+    """Cash taken by `cashier` in (since, until]: payments and deposits minus refunds."""
+    cash = Payment.objects.filter(hospital=hospital, received_by=cashier, method=Payment.Method.CASH, received_at__lte=until)
+    if since:
+        cash = cash.filter(received_at__gt=since)
+    return sum((p.signed for p in cash), Decimal(0))
+
+
 def next_number(model, hospital):
     """The hospital's next invoice or receipt number. Locks the hospital row, so call inside the transaction that saves it."""
     Hospital.objects.select_for_update().get(pk=hospital.pk)

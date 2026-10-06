@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Close till{% endblock %}
+{% block content %}
+<h1>Close till <small>{{ request.user.get_full_name|default:request.user.get_username }}</small></h1>
+<p>Cash you took {% if since %}since your last close ({{ since }}){% else %}so far (no earlier close){% endif %}:
+  payments and deposits minus refunds, cash only.</p>
+<p><strong>Expected in the drawer: {{ request.hospital.currency }} {{ expected }}</strong></p>
+
+<form method="post">{% csrf_token %}
+  {{ form.as_p }}
+  <button>Close till</button>
+</form>
+
+<h2>Your recent closes</h2>
+<table>
+  <tr><th>Closed</th><th>Expected</th><th>Counted</th><th>Difference</th><th>Reason</th></tr>
+  {% for c in closes %}
+    <tr><td>{{ c.closed_at }}</td><td>{{ c.expected }}</td><td>{{ c.counted }}</td>
+      <td{% if c.difference %} style="color:#b00020"{% endif %}>{{ c.difference }}</td><td>{{ c.reason|default:"—" }}</td></tr>
+  {% empty %}
+    <tr><td colspan="5">No closes yet.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}

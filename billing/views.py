@@ -17,7 +17,9 @@ from opd.models import Department, Visit
 from patients.models import Patient
 from pharmacy.models import Medicine
 
-from .models import Charge, CreditNote, Invoice, Payment, Service, cancel_charges, is_open_stay, next_number, statement
+from .models import (
+    Charge, CreditNote, Invoice, Payment, Service, TillClose, cancel_charges, is_open_stay, next_number, statement, till_expected,
+)
 
 # tariff kind -> (catalogue model, price field, heading)
 TARIFFS = {
@@ -354,7 +356,43 @@ def cash_report(request):
     return render(request, "billing/cash_report.html", {
         "day": day, "payments": payments, "by_method": sorted(by_method.items()), "by_staff": sorted(by_staff.items()),
         "net": sum((p.signed for p in payments), Decimal(0)),
+        "till_closes": TillClose.objects.filter(hospital=request.hospital, closed_at__gte=start, closed_at__lt=start + timedelta(days=1))
+                                        .select_related("cashier"),
     })
+
+
+class TillCloseForm(forms.Form):
+    counted = forms.DecimalField(label="Cash counted in the drawer", max_digits=12, decimal_places=2, min_value=0)
+    reason = forms.CharField(max_length=200, required=False, label="Reason for any difference")
+
+
+@require_perm("billing.collect")
+@require_http_methods(["GET", "POST"])
+def till_close(request):
+    """The signed-in cashier closes their shift: cash counted vs. their cash taken since their last close."""
+    last = TillClose.objects.filter(hospital=request.hospital, cashier=request.user).first()
+    since = last.closed_at if last else None
+    form = TillCloseForm(request.POST or None)
+    if form.is_valid():
+        with transaction.atomic():
+            # ponytail: the hospital row serialises closes (as receipt numbers do); a payment whose insert commits
+            # after this read but with an earlier received_at falls between two closes — per-cashier locks if it bites
+            next_number(Payment, request.hospital)
+            last = TillClose.objects.filter(hospital=request.hospital, cashier=request.user).first()
+            since, now = (last.closed_at if last else None), timezone.now()
+            expected = till_expected(request.hospital, request.user, since, now)
+            counted, reason = form.cleaned_data["counted"], form.cleaned_data["reason"].strip()
+            if counted != expected and not reason:
+                form.add_error("reason", f"The count differs from the expected {expected}; say why.")
+            else:
+                close = TillClose.objects.create(hospital=request.hospital, cashier=request.user, opened_at=since,
+                                                 closed_at=now, expected=expected, counted=counted, reason=reason)
+                AuditEvent.record(request, "billing.till.close", close)
+                return redirect("billing_till")
+    return render(request, "billing/till.html", {
+        "form": form, "since": since, "expected": till_expected(request.hospital, request.user, since, timezone.now()),
+        "closes": TillClose.objects.filter(hospital=request.hospital, cashier=request.user)[:10],
+    }, status=400 if form.errors else 200)
 
 
 REPORT_MAX_DAYS = 92
