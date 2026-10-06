@@ -2,6 +2,7 @@
 {% block title %}Pharmacy stock{% endblock %}
 {% block content %}
 <h1>Medicines and stock</h1>
+{% if request.membership.role == "pharmacist" %}<p><a href="{% url 'pharmacy_stock_count' %}">Stock count</a></p>{% endif %}
 
 <form method="post">
   {% csrf_token %}

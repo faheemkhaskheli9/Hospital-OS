@@ -105,6 +105,48 @@ class PharmacyStockTests(TestCase):
         self.assertEqual(batch.balance(), 2)
         self.assertEqual(AuditEvent.objects.filter(action="pharmacy.stock.adjust").count(), 2)
 
+    def test_stock_count_posts_differences_as_one_batch(self):
+        self.client.force_login(self.pharmacist)
+        self.receive("b1", qty=10)
+        self.receive("b2", qty=20)
+        b1, b2 = Batch.objects.filter(medicine=self.pcm).order_by("batch_no")
+        b_batch = Batch.objects.create(hospital=self.b, medicine=self.b_med, batch_no="x", expiry=self.today + timedelta(days=30))
+        StockMovement.objects.create(hospital=self.b, batch=b_batch, kind="received", quantity=5)
+        url = reverse("pharmacy_stock_count")
+
+        page = self.client.get(url)
+        self.assertEqual([b.pk for b in page.context["batches"]], [b1.pk, b2.pk])  # not another hospital's
+        self.assertContains(self.client.post(url, {"reason": "Monthly"}), "at least one batch", status_code=400)
+        self.assertContains(self.client.post(url, {f"count-{b1.pk}": "8", f"seen-{b1.pk}": "10"}), "Give the count a reason", status_code=400)
+        self.assertContains(self.client.post(url, {"reason": "Monthly", f"count-{b1.pk}": "-1", f"seen-{b1.pk}": "10"}),
+                            "whole number", status_code=400)
+        self.assertEqual(StockMovement.objects.filter(kind="adjusted").count(), 0)
+
+        # b2 moved after the page loaded: nothing is posted, not even b1
+        stale = {"reason": "Monthly", f"count-{b1.pk}": "8", f"seen-{b1.pk}": "10", f"count-{b2.pk}": "20", f"seen-{b2.pk}": "19"}
+        self.assertContains(self.client.post(url, stale), "Stock moved since the page loaded (now 20)", status_code=400)
+        self.assertEqual(StockMovement.objects.filter(kind="adjusted").count(), 0)
+
+        counted = {"reason": "Monthly", f"count-{b1.pk}": "8", f"seen-{b1.pk}": "10", f"count-{b2.pk}": "20", f"seen-{b2.pk}": "20"}
+        self.assertRedirects(self.client.post(url, counted), reverse("pharmacy_medicines"))
+        self.assertEqual((b1.balance(), b2.balance()), (8, 20))
+        move = StockMovement.objects.get(kind="adjusted")  # b2 matched: no movement
+        self.assertEqual((move.batch, move.quantity, move.reason, move.created_by), (b1, -2, "Stock count: Monthly", self.pharmacist))
+        self.assertEqual(AuditEvent.objects.filter(action="pharmacy.stock.count").count(), 1)
+        # a repeat of the same post is refused: the balance it saw is gone
+        self.assertEqual(self.client.post(url, counted).status_code, 400)
+
+        # a batch counted to zero leaves the list but a stale count of it is still refused, not dropped
+        self.client.post(url, {"reason": "Shelf A", f"count-{b1.pk}": "0", f"seen-{b1.pk}": "8"})
+        self.assertEqual(b1.balance(), 0)
+        self.assertNotIn(b1.pk, [b.pk for b in self.client.get(url).context["batches"]])
+        self.assertContains(self.client.post(url, {"reason": "Again", f"count-{b1.pk}": "3", f"seen-{b1.pk}": "8"}), "now 0", status_code=400)
+        self.assertEqual(self.client.post(url, {"reason": "x", f"count-{b_batch.pk}": "1", f"seen-{b_batch.pk}": "5"}).status_code, 400)
+        self.assertEqual(b_batch.balance(), 5)  # another hospital's batch is never touched
+
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
     def test_ledger_is_append_only(self):
         batch = Batch.objects.create(hospital=self.a, medicine=self.pcm, batch_no="B1", expiry=self.today)
         movement = StockMovement.objects.create(hospital=self.a, batch=batch, kind="received", quantity=5)

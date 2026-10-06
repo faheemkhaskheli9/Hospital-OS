@@ -121,6 +121,53 @@ def adjust(request, pk):
     return _render_medicine(request, batch.medicine, adjust_form=form, adjust_batch=batch, status=400)
 
 
+@require_perm("pharmacy.stock")
+@require_http_methods(["GET", "POST"])
+def stock_count(request):
+    """Cycle count: the pharmacist enters the counted quantity per batch (blank = not counted) and every
+    difference posts as an adjustment with the count's reason, all in one transaction. Each row carries
+    the balance shown when the page loaded; a batch whose stock moved since must be counted again."""
+    posted = [int(k[6:]) for k, v in request.POST.items() if k.startswith("count-") and k[6:].isdigit() and v.strip()]
+    # batches with stock, plus any counted one that ran out since the page loaded (so it is refused, not ignored)
+    batches = list(Batch.with_balance().filter(hospital=request.hospital).filter(Q(on_hand__gt=0) | Q(pk__in=posted))
+                   .select_related("medicine").order_by("medicine__name", "expiry", "pk"))
+    errors, counts = {}, {}
+    reason = request.POST.get("reason", "").strip()[:150]
+    if request.method == "POST":
+        for b in batches:
+            raw = request.POST.get(f"count-{b.pk}", "").strip()
+            if raw:
+                try:
+                    counts[b.pk] = (int(raw), int(request.POST.get(f"seen-{b.pk}", "")))
+                    if counts[b.pk][0] < 0:
+                        raise ValueError
+                except ValueError:
+                    errors[b.pk] = "Enter a whole number, 0 or more."
+        if not counts and not errors:
+            errors[None] = "Enter the counted quantity for at least one batch."
+        if not reason and not errors:
+            errors[None] = "Give the count a reason (e.g. monthly count, shelf A)."
+        if not errors:
+            with transaction.atomic():
+                locked = {b.pk: b for b in Batch.objects.select_for_update().filter(pk__in=counts).order_by("pk")}
+                # the lock is taken, now read balances that no dispensing can change under us
+                balances = {b.pk: b.balance() for b in locked.values()}
+                errors = {pk: f"Stock moved since the page loaded (now {balances[pk]}); count again."
+                          for pk, (_, seen) in counts.items() if balances[pk] != seen}
+                if not errors:
+                    movements = [StockMovement.objects.create(hospital=request.hospital, batch=locked[pk], kind=Kind.ADJUSTED,
+                                                              quantity=counted - balances[pk], reason=f"Stock count: {reason}",
+                                                              created_by=request.user)
+                                 for pk, (counted, _) in counts.items() if counted != balances[pk]]
+                    AuditEvent.record_many(request, "pharmacy.stock.count", movements)
+                    return redirect("pharmacy_medicines")
+    for b in batches:
+        b.count_error = errors.get(b.pk)
+        b.counted = request.POST.get(f"count-{b.pk}", "")
+    return render(request, "pharmacy/stock_count.html", {"batches": batches, "reason": reason, "error": errors.get(None)},
+                  status=400 if errors else 200)
+
+
 @require_perm("pharmacy.dispense")
 @require_GET
 def dispense_queue(request):
