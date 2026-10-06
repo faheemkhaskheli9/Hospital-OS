@@ -545,7 +545,9 @@ class PrescriptionTests(TestCase):
         self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), data), reverse("consultation", args=[v.pk]))
         rx = Prescription.objects.last()
         self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.allergy_override", object_id=str(rx.pk)).exists())
-        self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])), "<strong>Allergies: Penicillin</strong> <small>(when written)</small>")
+        slip = self.client.get(reverse("prescription_print", args=[rx.pk]))
+        self.assertContains(slip, "<strong>Allergies: Penicillin</strong> <small>(when written)</small>")
+        self.assertContains(slip, "exact;color:#b00020\"><strong>Allergies: Penicillin")  # red, kept when printed
         # the slip is frozen: a reprint after the allergy list changes still shows what the doctor saw
         Allergy.objects.filter(patient=v.patient).update(removed_at=timezone.now())
         Allergy.objects.create(hospital=self.a, patient=v.patient, substance="Sulfa")
@@ -595,6 +597,8 @@ class PrescriptionTests(TestCase):
             Hospital.objects.filter(pk=self.a.pk).update(allergy_recheck_months=months)
             self.assertRedirects(self.prescribe(v), reverse("consultation", args=[v.pk]))
             self.assertTrue(Prescription.objects.latest("pk").allergy_status.startswith("No known allergies"))
+        slip = self.client.get(reverse("prescription_print", args=[Prescription.objects.latest("pk").pk]))
+        self.assertContains(slip, "exact\"><strong>No known allergies")  # no warning colour
         self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
 
     def test_record_nkda_from_prescribing_notice(self):

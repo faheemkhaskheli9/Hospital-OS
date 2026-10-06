@@ -1,0 +1,1 @@
+{% with s=status|slice:":14" %}<p role="alert" style="print-color-adjust:exact;-webkit-print-color-adjust:exact{% if s|slice:":10" == "Allergies:" %};color:#b00020{% elif s == "Allergy status" %};color:#8a5a00{% endif %}"><strong>{{ status }}</strong> <small>({{ note }})</small></p>{% endwith %}

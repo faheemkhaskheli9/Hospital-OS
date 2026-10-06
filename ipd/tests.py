@@ -200,6 +200,7 @@ class AdmissionTests(TestCase):
         self.assertContains(summary, "Typhoid")
         self.assertContains(summary, "moved from")
         self.assertContains(summary, "<strong>Allergy status not recorded</strong> <small>(at discharge)</small>")
+        self.assertContains(summary, "exact;color:#8a5a00\"><strong>Allergy status not recorded")  # amber, as on screen
         Allergy.objects.create(hospital=self.a, patient=self.p1, substance="Sulfa")  # found after discharge
         self.assertNotContains(self.client.get(reverse("discharge_summary", args=[stay.pk])), "Sulfa")
         self.assertEqual(self.client.post(discharge, {"outcome": "died", "final_diagnosis": "x"}).status_code, 400)
