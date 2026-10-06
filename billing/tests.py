@@ -402,6 +402,17 @@ class BillingTests(TestCase):
         self.assertEqual(len(self.client.get(url).context["rows"]), 7)  # default: the last 7 days
         self.assertTrue(AuditEvent.objects.filter(action="billing.reports.view").exists())
 
+        export = self.client.get(url, {"from": (self.today - timedelta(days=3)).isoformat(), "format": "csv"})
+        self.assertEqual(export["Content-Type"], "text/csv")
+        self.assertIn(f'filename="report-{self.today - timedelta(days=3)}-to-{self.today}.csv"', export["Content-Disposition"])
+        lines = export.content.decode().splitlines()
+        self.assertEqual(lines[0], "Day,Admitted,Discharged,Died,Census,OPD visits,OPD consultation,Bed nights,Lab test,Pharmacy,Service,Discount,"
+                                   "Revenue total,Collected")
+        self.assertEqual(lines[4], f"{self.today},0,1,0,1,1,1500.00,6000.00,0,0,0,0,7500.00,1000.00")
+        self.assertEqual(lines[5], "Total,3,2,1,5,1,1500.00,6000.00,0,0,0,0,7500.00,1000.00")
+        self.assertTrue(AuditEvent.objects.filter(action="billing.reports.export").exists())
+        self.assertIn(b"format=csv", page.content)
+
         Visit.objects.filter(pk=visit.pk).update(status=Visit.Status.CANCELLED)  # cancelled visits and charges drop out
         visit.charges.update(cancelled_at=timezone.now(), cancel_reason="x")
         page = self.client.get(url)

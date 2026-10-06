@@ -6,6 +6,7 @@
   <label>From <input type="date" name="from" value="{{ first|date:'Y-m-d' }}"></label>
   <label>To <input type="date" name="to" value="{{ last|date:'Y-m-d' }}"></label>
   <button>Show</button>
+  <a href="?from={{ first|date:'Y-m-d' }}&amp;to={{ last|date:'Y-m-d' }}&amp;format=csv">Download CSV</a>
 </form>
 
 <h2>Inpatient census</h2>

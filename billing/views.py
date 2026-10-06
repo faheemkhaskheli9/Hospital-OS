@@ -1,9 +1,10 @@
+import csv
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django import forms
 from django.db import transaction
-from django.http import Http404, HttpResponseBadRequest
+from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
@@ -378,11 +379,25 @@ def reports(request):
     # ponytail: occupancy uses today's in-service bed count for every day; keep bed history if beds change often
     beds = Bed.objects.filter(hospital=hospital).exclude(status=Bed.Status.OUT_OF_SERVICE).count()
     patient_days = sum(r["census"] for r in rows)
+    totals = {k: sum(r[k] for r in rows) for k in ("admitted", "discharged", "died", "visits", "revenue_total", "collected")}
+    revenue_by_source = [sum(cells) for cells in zip(*(r["revenue_cells"] for r in rows))]
+    if request.GET.get("format") == "csv":
+        # Numbers and dates only (no staff-typed text), so no spreadsheet formula injection to guard against.
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = f'attachment; filename="report-{first}-to-{last}.csv"'
+        out = csv.writer(response)
+        out.writerow(["Day", "Admitted", "Discharged", "Died", "Census", "OPD visits", *Charge.Source.labels, "Revenue total", "Collected"])
+        for r in rows:
+            out.writerow([r["day"], r["admitted"], r["discharged"], r["died"], r["census"], r["visits"], *r["revenue_cells"],
+                          r["revenue_total"], r["collected"]])
+        out.writerow(["Total", totals["admitted"], totals["discharged"], totals["died"], patient_days, totals["visits"],
+                      *revenue_by_source, totals["revenue_total"], totals["collected"]])
+        AuditEvent.record(request, "billing.reports.export", hospital)
+        return response
     AuditEvent.record(request, "billing.reports.view", hospital)
     return render(request, "billing/reports.html", {
         "first": first, "last": last, "rows": rows, "sources": Charge.Source.labels, "beds": beds,
-        "totals": {k: sum(r[k] for r in rows) for k in ("admitted", "discharged", "died", "visits", "revenue_total", "collected")},
-        "revenue_by_source": [sum(cells) for cells in zip(*(r["revenue_cells"] for r in rows))],
+        "totals": totals, "revenue_by_source": revenue_by_source,
         "patient_days": patient_days,
         "occupancy": round(100 * patient_days / (beds * len(rows))) if beds else None,
         "alos": round(sum(lengths) / len(lengths), 1) if lengths else None,

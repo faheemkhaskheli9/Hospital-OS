@@ -75,7 +75,7 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 - Reports: `/billing/reports/` shows, per day over a date range, the inpatient
   census (admissions, discharges, deaths, patients in a bed at midnight) with
   occupancy and average length of stay, OPD visits per department, and revenue
-  by source next to the money collected.
+  by source next to the money collected, and downloads the same figures as CSV.
 
 ## Run locally
 ```bash
