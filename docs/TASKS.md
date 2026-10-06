@@ -323,7 +323,12 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Stopping an order stays open to any doctor (stopping is the safe direction, e.g. from the allergy review)
   - **Allergy review** (`/ipd/medications/allergy-review/`): "All stays · My patients" links; `?mine=1` keeps stays whose attending doctor is the user; a new "Attending" column names the doctor. The header count stays hospital-wide
   - Tests (`ipd/tests.py`, +1 `test_medication_order_by_another_doctor_needs_covering`: the attending doctor orders with no tick; doc2 sees the tick, is refused without it (no order saved), orders with it; audit events are order, order, order_covering. `test_allergy_review_list_and_header_count` also checks `?mine=1` for the attending doctor and for doc2). Suite: 114 tests (2 skipped on SQLite)
-  - Not covered yet: lab orders from an admission are not limited the same way; no "covering" period (each order is ticked); nurses' MAR entries are not tied to the attending team. Seen while testing: `IpdSetupAndBoardTests.test_board_counts_scope_and_inactive_ward_hidden` failed once in the full run and passed alone — it asserts the board page does not contain the bare strings "Z1"/"M1", which a random CSRF token can contain (pre-existing; tighten the assertion)
+  - Not covered yet: lab orders from an admission are not limited the same way; no "covering" period (each order is ticked); nurses' MAR entries are not tied to the attending team. Seen while testing: `IpdSetupAndBoardTests.test_board_counts_scope_and_inactive_ward_hidden` failed once in the full run and passed alone — it asserts the board page does not contain the bare strings "Z1"/"M1", which a random CSRF token can contain (pre-existing; tighten the assertion) — closed 2026-10-06 (see "Deflake the bed-board test")
+- [x] **Deflake the bed-board test** (branch `main`, 2026-10-06)
+  - Why: `test_board_counts_scope_and_inactive_ward_hidden` asserted that the board page does not contain the bare strings "Z1" (another hospital's bed) and "M1" (a bed of a deactivated ward). The page carries a random 64-character CSRF token in the header's logout form, which contains such a pair now and then, so the test failed at random in the full run
+  - Test-only change (`ipd/tests.py`): bed labels are matched with their markup on the board, `<strong>M2</strong>` / `<strong>Z1</strong>` / `<strong>M1</strong>`, which a token (letters and digits only) can never contain. What the test checks is unchanged
+  - Suite: 115 tests (2 skipped on SQLite)
+  - Not covered yet: other tests may assert the absence of short strings on full pages the same way (not swept; the same fix applies if one flakes)
 
 ## Milestone 4 — Lab
 - [x] **Test catalogue with reference ranges** (branch `feat/m1-foundation`, 2026-10-04)
@@ -620,6 +625,6 @@ All PRD milestones are done. Next work, ranked by patient-safety and daily-use v
 27. [ ] **Lab orders from the attending team** — a lab order on a stay by a doctor who is not the attending one needs the same audited "covering" tick as medication orders and discharge (Milestone 3/4 gap, added 2026-10-06)
 28. [ ] **Discount approval request** — over the cap, the billing officer files a pending discount (amount, reason) that the admin approves or rejects from a list, instead of re-entering it from their own login (Milestone 6 gap, added 2026-10-06)
 29. [ ] **OPD waiting-time report** — per day, department and doctor: median and longest wait from booking (walk-ins) or sitting start (appointments) to `called_at`, with CSV like the census report (Milestone 7 gap, added 2026-10-06)
-30. [ ] **Deflake the bed-board test** — `test_board_counts_scope_and_inactive_ward_hidden` asserts the page lacks bare "Z1"/"M1", which a random CSRF token can contain; assert on the bed cell markup instead (test-only, added 2026-10-06)
+30. [x] **Deflake the bed-board test** — bed labels asserted with their `<strong>` markup, which a CSRF token cannot contain (Milestone 3, test-only, 2026-10-06)
 
-Order of work from 2026-10-06 (patient safety, then money, then planning): 11, 12, 17, 15, 13, 16, 10, 14, 18, 19, 20, 21, 26, 22 (done); then 30 (quick), 23, 27, 24, 25, 28, 29; 8 waits for a retention period from the owner. Next up: 30.
+Order of work from 2026-10-06 (patient safety, then money, then planning): 11, 12, 17, 15, 13, 16, 10, 14, 18, 19, 20, 21, 26, 22, 30 (done); then 23, 27, 24, 25, 28, 29; 8 waits for a retention period from the owner. Next up: 23.

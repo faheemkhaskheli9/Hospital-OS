@@ -83,12 +83,13 @@ class IpdSetupAndBoardTests(TestCase):
         self.client.force_login(self.member("rec", self.a, Role.RECEPTIONIST).user)
         response = self.client.get(reverse("ipd_board"))
         self.assertContains(response, "1 of 2 available")
-        self.assertContains(response, "M2")
-        self.assertNotContains(response, "Z1")
+        # Bed labels are matched with their markup: a bare "Z1" can occur in the random CSRF token.
+        self.assertContains(response, "<strong>M2</strong>")
+        self.assertNotContains(response, "<strong>Z1</strong>")
         self.assertNotContains(response, 'name="status"')  # receptionist cannot change status
         self.ward.is_active = False
         self.ward.save()
-        self.assertNotContains(self.client.get(reverse("ipd_board")), "M1")
+        self.assertNotContains(self.client.get(reverse("ipd_board")), "<strong>M1</strong>")
         self.client.force_login(self.member("lab", self.a, Role.LAB_TECH).user)
         self.assertEqual(self.client.get(reverse("ipd_board")).status_code, 403)
 
