@@ -581,6 +581,10 @@ class PrescriptionTests(TestCase):
         v = self.consulted(asked=False)
         Patient.objects.filter(pk=v.patient_id).update(nkda_at=timezone.now() - timedelta(days=400), nkda_by=self.doc.user)
         self.client.force_login(self.doc.user)
+        # the consultation and patient pages show the stale confirmation amber before anything is written
+        stale = "<strong>Allergy status not confirmed in the last 12 months</strong>"
+        self.assertContains(self.client.get(reverse("consultation", args=[v.pk])), stale)
+        self.assertContains(self.client.get(reverse("patient_detail", args=[v.patient_id])), stale)
         page = self.prescribe(v)  # default window: 12 months
         self.assertContains(page, "<strong>Allergy status not confirmed in the last 12 months.</strong>")
         self.assertContains(page, 'name="record_nkda"')
@@ -600,6 +604,10 @@ class PrescriptionTests(TestCase):
         slip = self.client.get(reverse("prescription_print", args=[Prescription.objects.latest("pk").pk]))
         self.assertContains(slip, "exact\"><strong>No known allergies")  # no warning colour
         self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
+        for url in (reverse("consultation", args=[v.pk]), reverse("patient_detail", args=[v.patient_id])):
+            page = self.client.get(url)  # window 0: the old confirmation stands
+            self.assertNotContains(page, "Allergy status not confirmed")
+            self.assertContains(page, "No known allergies (confirmed")
 
     def test_record_nkda_from_prescribing_notice(self):
         v = self.consulted(asked=False)

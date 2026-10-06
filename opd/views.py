@@ -207,7 +207,7 @@ def prescribe(request, pk):
     allergy_matches, unrecorded = [], False
     # an outpatient's "no known allergies" goes stale after the hospital's re-check window
     since = request.hospital.allergy_recheck_since()
-    since_label = f"in the last {request.hospital.allergy_recheck_months} months"
+    since_label = request.hospital.allergy_recheck_label()
     if formset.is_bound and formset.is_valid():
         allergy_matches = visit.patient.allergy_matches(*(f.cleaned_data.get("medicine") for f in formset.forms))
         unrecorded = visit.patient.allergy_unrecorded_since(since)

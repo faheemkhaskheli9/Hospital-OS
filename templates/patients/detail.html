@@ -28,7 +28,7 @@
     <tr><td colspan="4">No allergies recorded.</td></tr>
   {% endfor %}
 </table>
-{% include "patients/_allergy_banner.html" %}
+{% include "patients/_allergy_banner.html" with since=request.hospital.allergy_recheck_since since_label=request.hospital.allergy_recheck_label %}
 {% if can_record_allergy and not patient.active_allergies %}
   <form method="post" action="{% url 'allergy_none' patient.pk %}">{% csrf_token %}
     <button>Patient asked{% if patient.nkda_at %} again{% endif %}: no known allergies</button>

@@ -31,6 +31,10 @@ class Hospital(models.Model):
         # ponytail: a month is 365/12 days, so the cut-off can be a day off the calendar date
         return timezone.now() - timedelta(days=self.allergy_recheck_months * 365 // 12)
 
+    def allergy_recheck_label(self):
+        """The re-check window as the allergy banner names it ("not confirmed in the last 12 months")."""
+        return f"in the last {self.allergy_recheck_months} months"
+
     def allocate_mrn(self):
         """Next medical record number for this hospital. Locks the hospital row, so no two
         registrations get the same number; the caller's transaction holds the lock."""

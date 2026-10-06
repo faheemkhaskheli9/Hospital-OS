@@ -327,10 +327,10 @@ class AdmissionTests(TestCase):
         med = Medicine.objects.create(hospital=self.a, name="Paracetamol", strength="1 g", form="infusion")
         order_url, data = reverse("medication_order", args=[stay.pk]), {"medicine": med.pk, "dose": "1 g IV", "frequency": "QID"}
         self.client.force_login(self.doc.user)
-        # the admission page asks again; the patient page (no admission) still shows the old confirmation
+        # the admission page asks again; the patient page ages it by the hospital's OPD window (12 months)
         self.assertContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "Allergy status not confirmed this admission")
         detail = self.client.get(reverse("patient_detail", args=[self.p1.pk]))
-        self.assertContains(detail, "No known allergies (confirmed")
+        self.assertContains(detail, "Allergy status not confirmed in the last 12 months")
         self.assertContains(detail, "Patient asked again: no known allergies")
         # ordering stops on the stale confirmation, like an unrecorded status
         page = self.client.post(order_url, data)
