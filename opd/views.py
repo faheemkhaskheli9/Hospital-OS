@@ -61,13 +61,22 @@ def visit_book(request, patient_pk):
 
 @require_perm("opd.queue")
 def queue(request):
-    """Today's OPD queue. A doctor sees their own sittings; other roles see every sitting."""
-    visits = Visit.objects.filter(hospital=request.hospital, date=timezone.localdate()).select_related(
+    """Today's OPD queue. A doctor sees their own sittings; other roles see every sitting.
+    `?rebook=1`: instead, every waiting visit from today on that falls on its doctor's leave or a
+    holiday, with the patient's phone — reception's call list. Those rows are audited (a phone list)."""
+    today = timezone.localdate()
+    rebook = request.GET.get("rebook") == "1"
+    visits = Visit.objects.filter(hospital=request.hospital).select_related(
         "patient", "schedule__doctor__user", "schedule__department",
     )
+    visits = visits.filter(date__gte=today, status=Visit.Status.WAITING) if rebook else visits.filter(date=today)
     if request.membership.role == Membership.Role.DOCTOR:
         visits = visits.filter(schedule__doctor=request.membership)
-    return render(request, "opd/queue.html", {"visits": DoctorLeave.flag(visits), "today": timezone.localdate(),
+    visits = DoctorLeave.flag(visits)
+    if rebook:
+        visits = [v for v in visits if v.leave]
+        AuditEvent.record_many(request, "patient.rebook_list", {v.patient_id: v.patient for v in visits}.values())
+    return render(request, "opd/queue.html", {"visits": visits, "today": today, "rebook": rebook,
                                               "can_book": has_perm(request.membership, "opd.book")})
 
 

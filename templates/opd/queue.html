@@ -1,23 +1,31 @@
 {% extends "base.html" %}
-{% block title %}OPD queue{% endblock %}
+{% block title %}{% if rebook %}Visits to rebook{% else %}OPD queue{% endif %}{% endblock %}
 {% block content %}
+{% if rebook %}
+<h1>Visits to rebook</h1>
+<p>Waiting visits from today on whose doctor is on leave, or on an OPD holiday. Call the patient, then rebook (the old visit is cancelled with its charge). <a href="{% url 'opd_queue' %}">Today's queue</a></p>
+{% else %}
 <h1>OPD queue · {{ today|date:"D d M Y" }}</h1>
+<p><a href="{% url 'opd_queue' %}?rebook=1">Visits to rebook</a></p>
+{% endif %}
 <table>
-  <tr><th>Sitting</th><th>Token</th><th>Patient</th><th>Kind</th><th>Status</th><th></th></tr>
+  <tr>{% if rebook %}<th>Date</th>{% endif %}<th>Sitting</th><th>Token</th><th>Patient</th>{% if rebook %}<th>Phone</th>{% endif %}<th>Kind</th><th>Status</th><th></th></tr>
   {% for v in visits %}
     <tr>
+      {% if rebook %}<td>{{ v.date|date:"D d M Y" }}</td>{% endif %}
       <td>{{ v.schedule.start_time|time:"H:i" }}–{{ v.schedule.end_time|time:"H:i" }} · {{ v.schedule.department }} · {{ v.schedule.doctor.user.get_full_name|default:v.schedule.doctor.user.get_username }}</td>
       <td><strong>{{ v.token }}</strong></td>
       <td><a href="{% url 'patient_detail' v.patient.pk %}">{{ v.patient.mrn }}</a> {{ v.patient.full_name }}</td>
+      {% if rebook %}<td>{{ v.patient.phone|default:"—" }}</td>{% endif %}
       <td>{{ v.get_kind_display }}</td>
       <td>{{ v.get_status_display }}{% if v.leave %}<br><strong style="color:#b00">Doctor off — rebook</strong> <small>{{ v.leave }}</small>{% if can_book %} · <a href="{% url 'visit_book' v.patient.pk %}?replaces={{ v.pk }}">Rebook</a>{% endif %}{% endif %}</td>
-      <td>{% if request.membership.role in "doctor nurse" and v.status != "cancelled" %}<a href="{% url 'consultation' v.pk %}">Consultation</a>{% endif %}
+      <td>{% if not rebook and request.membership.role in "doctor nurse" and v.status != "cancelled" %}<a href="{% url 'consultation' v.pk %}">Consultation</a>{% endif %}
         {% if v.status == "waiting" %}
-        <form method="post" action="{% url 'visit_status' v.pk %}" style="display:inline">{% csrf_token %}<button name="status" value="seen">Seen</button> <button name="status" value="cancelled">Cancel</button></form>
+        <form method="post" action="{% url 'visit_status' v.pk %}" style="display:inline">{% csrf_token %}{% if not rebook %}<button name="status" value="seen">Seen</button> {% endif %}<button name="status" value="cancelled">Cancel</button></form>
       {% endif %}</td>
     </tr>
   {% empty %}
-    <tr><td colspan="6">No visits today.</td></tr>
+    <tr><td colspan="{% if rebook %}8{% else %}6{% endif %}">{% if rebook %}No visits to rebook.{% else %}No visits today.{% endif %}</td></tr>
   {% endfor %}
 </table>
 {% endblock %}

@@ -57,7 +57,7 @@
       <td>{% if leave.doctor %}{{ leave.doctor.user.get_full_name|default:leave.doctor.user.get_username }}{% else %}All doctors{% endif %}</td>
       <td>{{ leave.start_date|date:"d M Y" }}</td><td>{{ leave.end_date|date:"d M Y" }}</td>
       <td>{{ leave.reason }}</td>
-      <td>{% if booked %}<strong>{{ booked }} patient{{ booked|pluralize }} to rebook</strong>{% else %}—{% endif %}</td>
+      <td>{% if booked %}<a href="{% url 'opd_queue' %}?rebook=1"><strong>{{ booked }} patient{{ booked|pluralize }} to rebook</strong></a>{% else %}—{% endif %}</td>
       <td><form method="post" action="{% url 'leave_delete' leave.pk %}">{% csrf_token %}<button type="submit">Remove</button></form></td>
     </tr>
   {% empty %}

@@ -260,6 +260,43 @@ class VisitTests(TestCase):
         # a second click on the stale link no longer finds a waiting visit
         self.assertEqual(self.client.get(url).status_code, 404)
 
+    def test_rebook_list_shows_upcoming_visits_on_leave(self):
+        week = self.today + timedelta(days=7)
+        Patient.objects.filter(pk=self.p1.pk).update(phone="03001234567")
+        self.client.force_login(self.rec.user)
+        self.book(self.p1)
+        self.assertRedirects(self.book(self.p2, "appointment", date=week), reverse("opd_queue"))
+        self.book(self.p3, schedule=self.s2)
+        past = Visit.objects.create(hospital=self.a, patient=self.p3, schedule=self.s, date=self.today - timedelta(days=7),
+                                    token=1, kind="walk_in")
+        DoctorLeave.objects.create(hospital=self.a, doctor=self.doc, start_date=past.date, end_date=week, reason="Hajj")
+        DoctorLeave.objects.create(hospital=self.b, start_date=self.today, end_date=week, reason="B holiday")
+        url = reverse("opd_queue") + "?rebook=1"
+        # today's and next week's visits with the doctor on leave; not the other doctor's, not the past one
+        page = self.client.get(url)
+        self.assertContains(page, "Visits to rebook")
+        self.assertContains(page, "Doctor off — rebook", count=2)
+        self.assertContains(page, "03001234567")
+        self.assertContains(page, f"{week:%d %b %Y}")
+        self.assertNotContains(page, "Pat 3")
+        self.assertNotContains(page, "B holiday")
+        self.assertNotContains(page, ">Seen<")
+        self.assertEqual(sorted(AuditEvent.objects.filter(action="patient.rebook_list").values_list("object_id", flat=True)),
+                         sorted([str(self.p1.pk), str(self.p2.pk)]))
+        # the plain queue links to the list and is unchanged; the setup count links to it too
+        self.assertContains(self.client.get(reverse("opd_queue")), "?rebook=1")
+        admin = self.member("adm", self.a, Role.ADMIN)
+        self.client.force_login(admin.user)
+        self.assertContains(self.client.get(reverse("opd_setup")), "?rebook=1")
+        # a rebooked visit leaves the list; the other doctor sees only their own sittings
+        self.client.force_login(self.rec.user)
+        old = Visit.objects.get(patient=self.p1)
+        self.client.post(reverse("visit_book", args=[self.p1.pk]) + f"?replaces={old.pk}",
+                         {"schedule": self.s2.pk, "date": self.today.isoformat(), "kind": "walk_in"})
+        self.assertContains(self.client.get(url), "Doctor off — rebook", count=1)
+        self.client.force_login(self.doc2.user)
+        self.assertContains(self.client.get(url), "No visits to rebook.")
+
 
 class ConsultationTests(TestCase):
     setUp = VisitTests.setUp  # same hospitals, doctors, sittings and patients
