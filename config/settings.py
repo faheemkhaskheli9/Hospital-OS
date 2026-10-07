@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -97,3 +98,8 @@ if not DEBUG:
     SECURE_HSTS_PRELOAD = os.environ.get("DJANGO_SECURE_HSTS_PRELOAD", "0") == "1"
     if os.environ.get("DJANGO_TRUST_X_FORWARDED_PROTO", "0") == "1":
         SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Test runs only: a fast hasher. Real hashing makes every create_user/login in
+# the suite cost ~100 ms (full suite 2 min -> ~12 s). Never active when serving.
+if len(sys.argv) > 1 and sys.argv[1] == "test":
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
