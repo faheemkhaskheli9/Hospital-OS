@@ -383,6 +383,41 @@ class VisitTests(TestCase):
                                     {"schedule": self.s.pk, "date": week2.isoformat(), "kind": "appointment"})
         self.assertRedirects(response, reverse("opd_queue") + "?rebook=1")
 
+    def test_rebook_looks_further_and_in_other_departments_when_the_department_is_away(self):
+        tomorrow, week5 = self.today + timedelta(days=1), self.today + timedelta(days=35)
+        surgery = Department.objects.create(hospital=self.a, name="Surgery")
+        closed = Department.objects.create(hospital=self.a, name="Closed", is_active=False)
+        s3 = DoctorSchedule.objects.create(hospital=self.a, doctor=self.doc2, department=surgery, weekday=tomorrow.weekday(),
+                                           start_time="14:00", end_time="15:00")
+        DoctorSchedule.objects.create(hospital=self.a, doctor=self.doc2, department=closed, weekday=tomorrow.weekday(),
+                                      start_time="16:00", end_time="17:00")
+        b_dept = Department.objects.create(hospital=self.b, name="B Surgery")
+        DoctorSchedule.objects.create(hospital=self.b, doctor=self.member("drB", self.b, Role.DOCTOR), department=b_dept,
+                                      weekday=tomorrow.weekday(), start_time="14:00", end_time="15:00")
+        self.client.force_login(self.rec.user)
+        self.book(self.p1, "appointment", date=self.today + timedelta(days=7))
+        old = Visit.objects.get(patient=self.p1)
+        # Medicine for the next 4 weeks: drA on leave, drA2's sittings full; drA2 has room in week 5
+        DoctorLeave.objects.create(hospital=self.a, doctor=self.doc, start_date=self.today, end_date=week5, reason="Hajj")
+        Visit.objects.bulk_create(Visit(hospital=self.a, patient=self.p3, schedule=self.s2, date=self.today + timedelta(days=d),
+                                        token=t, kind="appointment") for d in range(0, 29, 7) for t in range(1, 5))
+        page = self.client.get(reverse("visit_book", args=[self.p1.pk]) + f"?replaces={old.pk}")
+        link = "?replaces={}&amp;schedule={}&amp;date={:%Y-%m-%d}&amp;kind=appointment"
+        self.assertContains(page, "No sitting in the next 4 weeks has a free appointment slot.")
+        self.assertContains(page, "Later in Medicine")
+        self.assertContains(page, link.format(old.pk, self.s2.pk, week5))
+        self.assertNotContains(page, f"schedule={self.s.pk}&amp;date={week5:%Y-%m-%d}")  # drA is away until then
+        self.assertContains(page, "Other departments")
+        self.assertContains(page, link.format(old.pk, s3.pk, tomorrow))
+        self.assertContains(page, "Surgery · drA2")
+        self.assertNotContains(page, "Closed")  # inactive department
+        self.assertNotContains(page, "B Surgery")  # another hospital
+        # a free sitting in the department hides both fallbacks
+        Visit.objects.filter(patient=self.p3, date=self.today + timedelta(days=14)).delete()
+        page = self.client.get(reverse("visit_book", args=[self.p1.pk]) + f"?replaces={old.pk}")
+        self.assertContains(page, link.format(old.pk, self.s2.pk, self.today + timedelta(days=14)))
+        self.assertNotContains(page, "Other departments")
+        self.assertNotContains(page, "Later in Medicine")
 
 class ConsultationTests(TestCase):
     setUp = VisitTests.setUp  # same hospitals, doctors, sittings and patients
