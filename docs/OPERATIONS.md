@@ -111,6 +111,8 @@ python manage.py archive_audit_log audit-$(date +%F).jsonl.gz
 - To search an archive, load it into a scratch database of the same code
   version: `python manage.py loaddata audit-YYYY-MM-DD.jsonl.gz`.
 
+![archive_audit_log run](screenshots/archive_audit_log.png)
+
 ## Restore drill (monthly)
 Do steps 2-3 against a scratch database from last night's dump, then compare
 counts with production:
