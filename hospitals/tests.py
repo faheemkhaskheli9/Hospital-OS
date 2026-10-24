@@ -4,6 +4,7 @@ import re
 from datetime import timedelta
 from importlib import import_module
 from io import StringIO
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import skipUnless
 
@@ -273,6 +274,55 @@ class ArchiveAuditLogTests(TestCase):
 
             call_command("loaddata", path, stdout=StringIO())  # the archive restores with loaddata
             self.assertTrue(AuditEvent.objects.filter(pk=old_a.pk).exists())
+
+
+class AuditRetentionPageTests(TestCase):
+    def test_superuser_archives_from_the_web_and_downloads_the_file(self):
+        import gzip
+
+        a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        admin = User.objects.create_user("adm", password="pw-Long-enough-1")
+        Membership.objects.create(user=admin, hospital=a, role=Role.ADMIN)
+        op = User.objects.create_superuser("op", password="pw-Long-enough-1")
+        old = AuditEvent.objects.create(hospital=a, action="patient.view", object_type="patients.patient", object_id="1")
+        AuditEvent.objects.filter(pk=old.pk).update(at=timezone.now() - timedelta(days=800))
+        AuditEvent.objects.create(hospital=a, action="patient.view", object_type="patients.patient", object_id="2")
+        url = reverse("audit_retention")
+
+        self.assertEqual(self.client.get(url).status_code, 302)  # anonymous → login
+        self.client.force_login(admin)  # a hospital admin is not a platform operator
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post(url).status_code, 403)
+        self.assertTrue(AuditEvent.objects.filter(pk=old.pk).exists())
+        self.assertNotContains(self.client.get(reverse("audit_log")), "Audit retention")
+
+        self.client.force_login(op)
+        with TemporaryDirectory() as tmp, self.settings(AUDIT_ARCHIVE_DIR=Path(tmp) / "archives"):
+            page = self.client.get(url)
+            self.assertContains(page, "No archives yet.")
+            self.assertContains(page, "Archive 1 event")
+            self.assertEqual(page.context["due"], 1)
+            self.assertEqual(page.context["online"], 3)  # + the admin's audit.view above
+
+            page = self.client.post(url, follow=True)
+            self.assertContains(page, "Archived 1 audit events to audit-")
+            self.assertFalse(AuditEvent.objects.filter(pk=old.pk).exists())
+            self.assertTrue(AuditEvent.objects.filter(hospital=a, action="audit.archive", actor=op).exists())
+            name = page.context["files"][0]["name"]
+            self.assertContains(page, "Archive 0 events")
+
+            response = self.client.get(reverse("audit_archive_download", args=[name]))
+            self.assertEqual(response["Content-Type"], "application/gzip")
+            self.assertIn(f'filename="{name}"', response["Content-Disposition"])
+            rows = [o.object for o in serializers.deserialize("jsonl", gzip.decompress(b"".join(response.streaming_content)).decode())]
+            self.assertEqual([e.pk for e in rows], [old.pk])
+
+            self.assertContains(self.client.post(url, follow=True), "Nothing was due")
+            self.assertEqual(len(list((Path(tmp) / "archives").iterdir())), 1)
+            self.assertEqual(self.client.get(reverse("audit_archive_download", args=["settings.py"])).status_code, 404)
+            self.assertEqual(self.client.get(reverse("audit_archive_download", args=["audit-1.jsonl.gz"])).status_code, 404)
+            self.client.force_login(admin)
+            self.assertEqual(self.client.get(reverse("audit_archive_download", args=[name])).status_code, 403)
 
 
 class RowLevelSecurityTests(TestCase):
