@@ -1,0 +1,4 @@
+{# A frozen `allergy_status_text` line, coloured like the live banner: red for allergies, plain for a confirmed "no known allergies", amber otherwise. #}
+{% if status|slice:":10" == "Allergies:" %}<p role="alert" style="color:#b00020"><strong>{{ status }}</strong> <small>({{ when }})</small></p>
+{% elif status|slice:":18" == "No known allergies" %}<p><strong>{{ status }}</strong> <small>({{ when }})</small></p>
+{% else %}<p role="alert" style="color:#8a5a00"><strong>{{ status }}</strong> <small>({{ when }})</small></p>{% endif %}

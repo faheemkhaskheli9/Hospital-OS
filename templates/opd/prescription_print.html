@@ -16,7 +16,7 @@
   {% if p.cancelled_at %}<p class="cancelled">CANCELLED {{ p.cancelled_at }} — {{ p.cancel_reason }}. Do not dispense.</p>{% endif %}
   <p><strong>{{ visit.patient.full_name }}</strong> · MRN {{ visit.patient.mrn }} · {{ visit.patient.get_sex_display }}{% if visit.patient.date_of_birth %} · DOB {{ visit.patient.date_of_birth }}{% endif %}</p>
   <p>{{ visit.schedule.department }} · Dr {{ visit.schedule.doctor.user.get_full_name|default:visit.schedule.doctor.user.get_username }} · {{ p.written_at|date:"d M Y H:i" }} · Rx #{{ p.pk }}</p>
-  {% if p.allergy_status %}<p role="alert"><strong>{{ p.allergy_status }}</strong> <small>(when written)</small></p>{% else %}{% include "patients/_allergy_banner.html" with patient=visit.patient %}{% endif %}
+  {% if p.allergy_status %}{% include "patients/_frozen_allergy.html" with status=p.allergy_status when="when written" %}{% else %}{% include "patients/_allergy_banner.html" with patient=visit.patient %}{% endif %}
   <table>
     <tr><th>Medicine</th><th>Dose</th><th>Frequency</th><th>Days</th><th>Instructions</th></tr>
     {% for i in p.items.all %}
