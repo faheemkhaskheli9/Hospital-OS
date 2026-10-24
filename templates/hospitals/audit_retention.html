@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Audit retention{% endblock %}
+{% block content %}
+<h1>Audit log retention</h1>
+{% for m in messages %}<p role="{% if m.level_tag == 'error' %}alert{% else %}status{% endif %}"{% if m.level_tag == 'error' %} class="errorlist"{% endif %}>{{ m }}</p>{% endfor %}
+<p>Events are kept online for {{ days }} days (<code>AUDIT_RETENTION_DAYS</code>). Older events, before {{ cutoff|date:"Y-m-d H:i" }}, move to a gzipped archive file and leave the database.</p>
+<table>
+  <tr><th>Hospital</th><th>MRN prefix</th><th>Events online</th><th>Due for archiving</th></tr>
+  {% for h in hospitals %}
+    <tr><td>{{ h.name }}</td><td>{{ h.mrn_prefix }}</td><td>{{ h.online }}</td><td>{{ h.due }}</td></tr>
+  {% empty %}
+    <tr><td colspan="4">No hospitals.</td></tr>
+  {% endfor %}
+  <tr><th colspan="2">Total</th><th>{{ online }}</th><th>{{ due }}</th></tr>
+</table>
+<form method="post">
+  {% csrf_token %}
+  <p><button type="submit"{% if not due %} disabled{% endif %}>Archive {{ due }} event{{ due|pluralize }}</button>
+  Take the nightly backup first. The rows are deleted once the file is on disk.</p>
+</form>
+<h2>Archive files</h2>
+<table>
+  <tr><th>File</th><th>Size</th><th>Written</th></tr>
+  {% for f in files %}
+    <tr><td><a href="{% url 'audit_archive_download' f.name %}">{{ f.name }}</a></td><td>{{ f.size|filesizeformat }}</td><td>{{ f.at|date:"Y-m-d H:i" }}</td></tr>
+  {% empty %}
+    <tr><td colspan="3">No archives yet.</td></tr>
+  {% endfor %}
+</table>
+<p>Files hold access records of patients: copy them to encrypted off-host storage with the backups.</p>
+{% endblock %}

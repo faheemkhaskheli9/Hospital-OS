@@ -96,7 +96,19 @@ python manage.py export_hospital CGH cgh-export-2026-10-06.json
 ## Audit log retention (monthly)
 Every patient page view adds audit rows, so the log outgrows the clinical
 tables. Events older than `AUDIT_RETENTION_DAYS` (env, default 730 days,
-minimum 365) leave the database:
+minimum 365) leave the database. Two ways, same code:
+
+**Web (platform operator):** sign in as a superuser and open
+`/audit/retention/` ("Audit retention" in the header). It lists events online
+and due per hospital, archives with one button into `AUDIT_ARCHIVE_DIR` (env,
+default `audit-archives/` in the project; named `audit-<local time>.jsonl.gz`)
+and lists the archive files for download. Hospital admins get 403: one run
+covers every hospital. Copy the files from that directory to off-host storage.
+
+![Audit retention page](screenshots/audit_retention_page.png)
+![After archiving](screenshots/audit_retention_archived.png)
+
+**Shell:**
 ```bash
 python manage.py archive_audit_log audit-$(date +%F).jsonl.gz
 ```
