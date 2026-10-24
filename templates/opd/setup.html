@@ -64,4 +64,11 @@
     <tr><td colspan="6">No upcoming leave.</td></tr>
   {% endfor %}
 </table>
+
+<h2>Allergy status</h2>
+<form method="post">
+  {% csrf_token %}
+  {{ recheck_form.as_p }}
+  <button type="submit" name="form" value="allergy_recheck">Save</button>
+</form>
 {% endblock %}

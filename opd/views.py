@@ -17,7 +17,7 @@ from hospitals.permissions import has_perm, require_perm
 from patients.models import Patient
 from patients.views import record_nkda
 
-from .forms import ConsultationForm, DepartmentForm, LeaveForm, PrescriptionItemFormSet, ScheduleForm, VisitForm
+from .forms import AllergyRecheckForm, ConsultationForm, DepartmentForm, LeaveForm, PrescriptionItemFormSet, ScheduleForm, VisitForm
 from .models import Department, DoctorLeave, DoctorSchedule, Prescription, Visit
 
 
@@ -177,8 +177,9 @@ def consultation(request, pk):
         if can_write and visit.status != Visit.Status.CANCELLED:
             initial = model_to_dict(latest, fields=ConsultationForm._meta.fields) if latest else {}
             form = ConsultationForm(initial={**initial, "correction_reason": "", "based_on": latest.pk if latest else None})
+    since, within = allergy_recheck(request.hospital)
     return render(request, "opd/consultation.html", {
-        "visit": visit, "entries": entries[::-1], "form": form,
+        "visit": visit, "entries": entries[::-1], "form": form, "allergy_since": since, "allergy_within": within,
         "prescriptions": visit.prescriptions.prefetch_related("items").select_related("written_by", "cancelled_by"),
         "can_prescribe": can_write and has_perm(request.membership, "opd.prescribe") and bool(entries) and visit.status != Visit.Status.CANCELLED,
         "lab_orders": visit.lab_orders.prefetch_related("items__test", "items__amendments"),
@@ -205,16 +206,18 @@ def prescribe(request, pk):
         return HttpResponseBadRequest("Record the consultation before prescribing.")
     formset = PrescriptionItemFormSet(request.POST or None)
     allergy_matches, unrecorded = [], False
+    since, within = allergy_recheck(request.hospital)
     if formset.is_bound and formset.is_valid():
         allergy_matches = visit.patient.allergy_matches(*(f.cleaned_data.get("medicine") for f in formset.forms))
-        unrecorded = visit.patient.allergy_status_unrecorded
+        # a "no known allergies" older than the hospital's re-ask period counts as not recorded
+        unrecorded = visit.patient.allergy_unrecorded_since(since)
         if unrecorded and request.POST.get("record_nkda") and has_perm(request.membership, "allergy.record"):
             unrecorded = not record_nkda(request, visit.patient)
         if not (allergy_matches or unrecorded) or request.POST.get("confirm_allergy"):
             with transaction.atomic():
                 visit.patient.refresh_from_db(fields=["nkda_at", "nkda_by"])  # record_nkda may have just set it
                 prescription = Prescription.objects.create(hospital=request.hospital, visit=visit, written_by=request.user,
-                                                           allergy_status=visit.patient.allergy_status_text())
+                                                           allergy_status=visit.patient.allergy_status_text(since, within))
                 formset.instance = prescription
                 formset.save()
                 AuditEvent.record(request, "opd.prescription.add", prescription)
@@ -224,8 +227,15 @@ def prescribe(request, pk):
                     AuditEvent.record(request, "opd.prescription.allergy_unrecorded", prescription)
             return redirect("consultation", visit.pk)
     return render(request, "opd/prescribe.html", {"visit": visit, "formset": formset, "allergy_matches": allergy_matches,
-                                                  "allergy_unrecorded": unrecorded,
+                                                  "allergy_unrecorded": unrecorded, "allergy_since": since, "allergy_within": within,
                                                   "can_record_allergy": has_perm(request.membership, "allergy.record")})
+
+
+def allergy_recheck(hospital):
+    """(since, within) for OPD allergy checks: the oldest "no known allergies" still accepted and the
+    period's wording, from the hospital's `allergy_recheck_months` (None, "" when switched off)."""
+    since = hospital.allergy_recheck_since()
+    return since, f"in the last {hospital.allergy_recheck_months} months" if since else ""
 
 
 @require_perm("opd.prescribe")
@@ -256,9 +266,15 @@ def prescription_print(request, pk):
 @require_perm("opd.setup")
 @require_http_methods(["GET", "POST"])
 def setup(request):
-    """Departments, weekly doctor schedules and leave/holidays of the current hospital. Three forms on
-    one page; the submit button's `form` value says which one was posted."""
+    """Departments, weekly doctor schedules, leave/holidays and the allergy re-ask period of the current
+    hospital. Four forms on one page; the submit button's `form` value says which one was posted."""
     posted = request.POST.get("form")
+    recheck_form = AllergyRecheckForm(request.POST if posted == "allergy_recheck" else None, instance=request.hospital)
+    if posted == "allergy_recheck" and recheck_form.is_valid():
+        hospital = recheck_form.save(commit=False)
+        hospital.save(update_fields=["allergy_recheck_months"])  # never a stale next_mrn
+        AuditEvent.record(request, "opd.allergy_recheck.update", hospital)
+        return redirect("opd_setup")
     dept_form = DepartmentForm(request.POST if posted == "department" else None, hospital=request.hospital)
     schedule_form = ScheduleForm(request.POST if posted == "schedule" else None, hospital=request.hospital)
     leave_form = LeaveForm(request.POST if posted == "leave" else None, hospital=request.hospital, prefix="leave")
@@ -277,6 +293,7 @@ def setup(request):
         "departments": Department.objects.filter(hospital=request.hospital),
         "schedules": DoctorSchedule.objects.filter(hospital=request.hospital).select_related("doctor__user", "department"),
         "leave_form": leave_form,
+        "recheck_form": recheck_form,
         # past leave is kept for the record but not listed; each row counts the patients still booked in it
         "leaves": [(leave, leave.waiting_visits().count()) for leave in DoctorLeave.objects.filter(
             hospital=request.hospital, end_date__gte=timezone.localdate()).select_related("doctor__user")],

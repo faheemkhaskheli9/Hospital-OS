@@ -1,7 +1,7 @@
 from django import forms
 from django.utils import timezone
 
-from hospitals.models import Membership
+from hospitals.models import Hospital, Membership
 
 from .models import Consultation, Department, DoctorLeave, DoctorSchedule, Prescription, PrescriptionItem, Visit
 
@@ -142,3 +142,9 @@ class LeaveForm(forms.ModelForm):
         if end and end < timezone.localdate():
             raise forms.ValidationError("Those dates have passed.")
         return data
+
+
+class AllergyRecheckForm(forms.ModelForm):
+    class Meta:
+        model = Hospital
+        fields = ["allergy_recheck_months"]

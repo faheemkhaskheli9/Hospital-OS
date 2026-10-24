@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Prescription · <a href="{% url 'patient_detail' visit.patient.pk %}">{{ visit.patient.mrn }}</a> {{ visit.patient.full_name }}</h1>
 <p>{{ visit.date|date:"D d M Y" }} · token {{ visit.token }}. Fill one row per medicine; blank rows are skipped. A saved prescription cannot be edited, only cancelled.</p>
-{% include "patients/_allergy_banner.html" with patient=visit.patient %}
+{% include "patients/_allergy_banner.html" with patient=visit.patient since=allergy_since within=allergy_within %}
 <form method="post">{% csrf_token %}
   {% if allergy_matches %}
     <div role="alert" style="color:#b00020">
@@ -12,7 +12,7 @@
     </div>
   {% elif allergy_unrecorded %}
     <div role="alert" style="color:#8a5a00">
-      <p><strong>Allergy status not recorded.</strong> Ask the patient, then record the allergy or "no known allergies" on the <a href="{% url 'patient_detail' visit.patient.pk %}">patient page</a>.</p>
+      <p><strong>{% if visit.patient.nkda_at %}Allergy status not confirmed {{ allergy_within }}.{% else %}Allergy status not recorded.{% endif %}</strong> Ask the patient, then record the allergy or "no known allergies" on the <a href="{% url 'patient_detail' visit.patient.pk %}">patient page</a>.</p>
       {% if can_record_allergy %}<p><label><input type="checkbox" name="record_nkda" value="1"> I asked the patient now: no known allergies (record it and prescribe)</label></p>{% endif %}
       <p><label><input type="checkbox" name="confirm_allergy" value="1"> I could not record the allergy status and still want to prescribe</label></p>
     </div>

@@ -1,7 +1,7 @@
 {% with allergies=patient.active_allergies %}{% if allergies %}
 <p role="alert" style="color:#b00020"><strong>Allergies:</strong> {{ allergies|join:", " }}</p>
 {% elif patient.nkda_at and since and patient.nkda_at < since %}
-<p role="alert" style="color:#8a5a00"><strong>Allergy status not confirmed this admission</strong> — "no known allergies" was last confirmed {{ patient.nkda_at|date:"d M Y" }} by {{ patient.nkda_by|default:"—" }}; ask again before giving medicines.</p>
+<p role="alert" style="color:#8a5a00"><strong>Allergy status not confirmed {{ within|default:"this admission" }}</strong> — "no known allergies" was last confirmed {{ patient.nkda_at|date:"d M Y" }} by {{ patient.nkda_by|default:"—" }}; ask again before giving medicines.</p>
 {% elif patient.nkda_at %}
 <p>No known allergies (confirmed {{ patient.nkda_at|date:"d M Y" }} by {{ patient.nkda_by|default:"—" }})</p>
 {% else %}
