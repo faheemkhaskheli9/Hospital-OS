@@ -600,7 +600,8 @@ class PrescriptionTests(TestCase):
         self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), data), reverse("consultation", args=[v.pk]))
         rx = Prescription.objects.last()
         self.assertTrue(AuditEvent.objects.filter(action="opd.prescription.allergy_override", object_id=str(rx.pk)).exists())
-        self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])), "<strong>Allergies: Penicillin</strong> <small>(when written)</small>")
+        self.assertContains(self.client.get(reverse("prescription_print", args=[rx.pk])),
+                            '<p role="alert" style="color:#b00020"><strong>Allergies: Penicillin</strong> <small>(when written)</small></p>')
         # the slip is frozen: a reprint after the allergy list changes still shows what the doctor saw
         Allergy.objects.filter(patient=v.patient).update(removed_at=timezone.now())
         Allergy.objects.create(hospital=self.a, patient=v.patient, substance="Sulfa")
@@ -668,6 +669,10 @@ class PrescriptionTests(TestCase):
             self.assertRedirects(self.prescribe(v), reverse("consultation", args=[v.pk]))
         self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
         self.assertTrue(Prescription.objects.latest("pk").allergy_status.startswith("No known allergies (confirmed"))
+        nkda = self.client.get(reverse("prescription_print", args=[Prescription.objects.latest("pk").pk]))
+        self.assertContains(nkda, "<p><strong>No known allergies (confirmed")
+        stale = self.client.get(reverse("prescription_print", args=[Prescription.objects.earliest("pk").pk]))
+        self.assertContains(stale, '<p role="alert" style="color:#8a5a00"><strong>Allergy status not confirmed in the last 12 months')
         # asking again from the notice records a fresh confirmation
         Hospital.objects.filter(pk=v.hospital_id).update(allergy_recheck_months=12)
         self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), {**data, "record_nkda": "1"}),
