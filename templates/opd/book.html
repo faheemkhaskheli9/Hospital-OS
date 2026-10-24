@@ -8,9 +8,27 @@
   {% for s, day, free, kind in suggestions %}
   <li><a href="?replaces={{ replaces.pk }}&amp;schedule={{ s.pk }}&amp;date={{ day|date:'Y-m-d' }}&amp;kind={{ kind }}">{{ day|date:"D d M Y" }} · {{ s.doctor.user.get_full_name|default:s.doctor.user.get_username }} {{ s.start_time|time:"H:i" }}–{{ s.end_time|time:"H:i" }}</a> <small>{{ free }} slot{{ free|pluralize }} free</small></li>
   {% empty %}
-  <li>No sitting in the next 4 weeks has a free appointment slot; pick a sitting and date below.</li>
+  <li>No sitting in the next 4 weeks has a free appointment slot.</li>
   {% endfor %}
-</ul>{% endif %}
+</ul>
+{% if not suggestions %}
+<h3>Later in {{ replaces.schedule.department }} <small>(next {{ later_weeks }} weeks)</small></h3>
+<ul>
+  {% for s, day, free, kind in later %}
+  <li><a href="?replaces={{ replaces.pk }}&amp;schedule={{ s.pk }}&amp;date={{ day|date:'Y-m-d' }}&amp;kind={{ kind }}">{{ day|date:"D d M Y" }} · {{ s.doctor.user.get_full_name|default:s.doctor.user.get_username }} {{ s.start_time|time:"H:i" }}–{{ s.end_time|time:"H:i" }}</a> <small>{{ free }} slot{{ free|pluralize }} free</small></li>
+  {% empty %}
+  <li>None.</li>
+  {% endfor %}
+</ul>
+<h3>Other departments <small>(next 4 weeks; check with the doctor that the patient can move)</small></h3>
+<ul>
+  {% for s, day, free, kind in elsewhere %}
+  <li><a href="?replaces={{ replaces.pk }}&amp;schedule={{ s.pk }}&amp;date={{ day|date:'Y-m-d' }}&amp;kind={{ kind }}">{{ day|date:"D d M Y" }} · {{ s.department }} · {{ s.doctor.user.get_full_name|default:s.doctor.user.get_username }} {{ s.start_time|time:"H:i" }}–{{ s.end_time|time:"H:i" }}</a> <small>{{ free }} slot{{ free|pluralize }} free</small></li>
+  {% empty %}
+  <li>None; pick a sitting and date below.</li>
+  {% endfor %}
+</ul>
+{% endif %}{% endif %}
 <form method="post">
   {% csrf_token %}
   {{ form.as_p }}

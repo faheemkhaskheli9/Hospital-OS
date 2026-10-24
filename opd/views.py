@@ -64,20 +64,32 @@ def visit_book(request, patient_pk):
                     AuditEvent.record(request, "opd.visit.cancelled", replaces)
                     return redirect(reverse("opd_queue") + "?rebook=1")  # back to the call list
                 return redirect("opd_queue")
-    suggestions = open_sittings(replaces) if replaces else []
+    suggestions = later = elsewhere = []
+    if replaces:
+        suggestions = open_sittings(replaces)
+        if not suggestions:  # the department is full or away for 4 weeks: look further out, then next door
+            later = open_sittings(replaces, days=LATER_DAYS)
+            elsewhere = open_sittings(replaces, other_departments=True)
     return render(request, "opd/book.html", {"form": form, "patient": patient, "replaces": replaces,
-                                             "suggestions": suggestions})
+                                             "suggestions": suggestions, "later": later, "elsewhere": elsewhere,
+                                             "later_weeks": LATER_DAYS // 7})
 
 
-def open_sittings(visit, days=28, limit=5):
-    """Rebook suggestions: the next sittings of the visit's department, from today for `days` days,
-    that are not on leave and still have appointment slots. [(schedule, date, free slots, kind)];
-    kind is the visit's own unless it was a walk-in moved to a later day (walk-ins are same-day)."""
+LATER_DAYS = 84  # rebook fallback horizon when the department has nothing in the first 4 weeks
+
+
+def open_sittings(visit, days=28, limit=5, other_departments=False):
+    """Rebook suggestions: the next sittings of the visit's department (or, with `other_departments`,
+    of every other active department), from today for `days` days, that are not on leave and still
+    have appointment slots. [(schedule, date, free slots, kind)]; kind is the visit's own unless it
+    was a walk-in moved to a later day (walk-ins are same-day)."""
     today, now = timezone.localdate(), timezone.localtime().time()
     end = today + timedelta(days=days)
-    schedules = list(DoctorSchedule.objects.select_related("doctor__user").filter(
-        hospital=visit.hospital_id, department=visit.schedule.department_id, doctor__is_active=True, department__is_active=True,
-    ))
+    schedules = DoctorSchedule.objects.select_related("doctor__user", "department").filter(
+        hospital=visit.hospital_id, doctor__is_active=True, department__is_active=True,
+    )
+    department = {"department": visit.schedule.department_id}
+    schedules = list(schedules.exclude(**department) if other_departments else schedules.filter(**department))
     leaves = list(DoctorLeave.objects.filter(hospital=visit.hospital_id, start_date__lte=end, end_date__gte=today))
     booked = Counter(Visit.objects.filter(schedule__in=schedules, date__range=(today, end), kind=Visit.Kind.APPOINTMENT)
                      .exclude(status=Visit.Status.CANCELLED).values_list("schedule_id", "date"))
