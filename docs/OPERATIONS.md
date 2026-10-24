@@ -93,6 +93,24 @@ python manage.py export_hospital CGH cgh-export-2026-10-06.json
   `/admin/` (`is_active` off) to stop sign-ins; deleting its rows is a separate,
   deliberate step (not automated).
 
+## Audit log retention (monthly)
+Every patient page view adds audit rows, so the log outgrows the clinical
+tables. Events older than `AUDIT_RETENTION_DAYS` (env, default 730 days,
+minimum 365) leave the database:
+```bash
+python manage.py archive_audit_log audit-$(date +%F).jsonl.gz
+```
+- Writes the old events, oldest first, as a gzipped JSON-lines fixture, syncs
+  it to disk, then deletes exactly those rows in one transaction (a count
+  mismatch rolls back and removes the file). `--days N` overrides the setting.
+- Never overwrites: an existing file name is refused and nothing is deleted.
+- Adds one `audit.archive` event (no actor) per hospital that lost events.
+  Nothing to archive → no file, no event.
+- Take the nightly dump first, then archive. Store the file like a backup
+  (encrypted, off-host) for the retention period agreed with each customer.
+- To search an archive, load it into a scratch database of the same code
+  version: `python manage.py loaddata audit-YYYY-MM-DD.jsonl.gz`.
+
 ## Restore drill (monthly)
 Do steps 2-3 against a scratch database from last night's dump, then compare
 counts with production:

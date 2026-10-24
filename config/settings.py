@@ -82,6 +82,8 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "home"
 LOGOUT_REDIRECT_URL = "login"
+# Audit events older than this move to an archive file (manage.py archive_audit_log).
+AUDIT_RETENTION_DAYS = int(os.environ.get("AUDIT_RETENTION_DAYS", "730"))
 
 # Patient data: sessions end with the browser and after 8 idle hours.
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True

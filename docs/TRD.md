@@ -38,7 +38,11 @@ custom roles.
 `hospitals.AuditEvent` is append-only: time, hospital, actor, action,
 object type, object id, IP. Recorded for writes **and** reads of patient
 records. It never stores clinical content. It is not pruned on the clinical
-data's schedule; retention policy is decided with the first customer.
+data's schedule. Retention: events stay online for `AUDIT_RETENTION_DAYS`
+(default 730, at least 365); `manage.py archive_audit_log` moves older ones to a
+gzipped fixture file and deletes them (see OPERATIONS.md "Audit log
+retention"). The archive is kept with the backups for the period agreed with
+each customer.
 
 ## Identifiers
 - MRN (medical record number) is per hospital: `<hospital.mrn_prefix>-<n>`,
