@@ -60,19 +60,20 @@ class Patient(models.Model):
 
     def allergy_unrecorded_since(self, since):
         """As `allergy_status_unrecorded`, but a "no known allergies" confirmed before `since` (e.g. the
-        current admission) no longer counts: the patient is asked again for each stay."""
+        current admission, or the hospital's OPD re-ask period) no longer counts: the patient is asked again."""
         confirmed = self.nkda_at and (since is None or self.nkda_at >= since)
         return not confirmed and not self.active_allergies.exists()
 
-    def allergy_status_text(self, since=None):
-        """The allergy banner as one line of text, to freeze onto a document when it is written."""
+    def allergy_status_text(self, since=None, within="this admission"):
+        """The allergy banner as one line of text, to freeze onto a document when it is written. `within`
+        names the period `since` starts ("this admission", "in the last 12 months")."""
         allergies = list(self.active_allergies)
         if allergies:
             return "Allergies: " + ", ".join(map(str, allergies))
         if self.nkda_at:
             confirmed = f"{timezone.localtime(self.nkda_at):%d %b %Y} by {self.nkda_by or '—'}"
             if since and self.nkda_at < since:
-                return f'Allergy status not confirmed this admission ("no known allergies" last confirmed {confirmed})'
+                return f'Allergy status not confirmed {within} ("no known allergies" last confirmed {confirmed})'
             return f"No known allergies (confirmed {confirmed})"
         return "Allergy status not recorded"
 

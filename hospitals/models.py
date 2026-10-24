@@ -1,6 +1,8 @@
+import calendar
 from django.conf import settings
-from django.core.validators import RegexValidator
+from django.core.validators import MaxValueValidator, RegexValidator
 from django.db import models, transaction
+from django.utils import timezone
 
 
 class Hospital(models.Model):
@@ -13,11 +15,26 @@ class Hospital(models.Model):
     )
     next_mrn = models.PositiveIntegerField(default=1, editable=False)
     currency = models.CharField(max_length=3, default="PKR", help_text="ISO code shown on charges and bills.")
+    allergy_recheck_months = models.PositiveSmallIntegerField(
+        "Re-ask allergy status after (months)", default=12, validators=[MaxValueValidator(120)],
+        help_text='An OPD prescription stops for a "no known allergies" confirmed longer ago than this. 0 = never re-ask.',
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return self.name
+
+    def allergy_recheck_since(self, now=None):
+        """The oldest "no known allergies" an OPD prescription still accepts: `allergy_recheck_months`
+        calendar months before now (local time; day clamped to the month's end), or None when switched off."""
+        months = self.allergy_recheck_months
+        if not months:
+            return None
+        now = timezone.localtime(now)
+        year, month = divmod(now.year * 12 + now.month - 1 - months, 12)
+        month += 1
+        return now.replace(year=year, month=month, day=min(now.day, calendar.monthrange(year, month)[1]))
 
     def allocate_mrn(self):
         """Next medical record number for this hospital. Locks the hospital row, so no two

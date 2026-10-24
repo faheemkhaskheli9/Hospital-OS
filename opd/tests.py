@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -42,6 +42,26 @@ class OpdSetupTests(TestCase):
         self.assertContains(response, "Medicine")
         self.assertNotContains(response, "Surgery")
         self.assertNotContains(response, "drB")
+
+    def test_allergy_recheck_period(self):
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse("opd_setup")), 'name="allergy_recheck_months" value="12"')
+        self.assertContains(self.client.post(reverse("opd_setup"), {"form": "allergy_recheck", "allergy_recheck_months": 121}),
+                            "less than or equal to 120")
+        Hospital.objects.filter(pk=self.a.pk).update(next_mrn=7)  # a registration while the page was open
+        self.assertRedirects(self.client.post(reverse("opd_setup"), {"form": "allergy_recheck", "allergy_recheck_months": 6}),
+                             reverse("opd_setup"))
+        self.a.refresh_from_db()
+        self.assertEqual((self.a.allergy_recheck_months, self.a.next_mrn), (6, 7))
+        self.assertEqual(Hospital.objects.get(pk=self.b.pk).allergy_recheck_months, 12)
+        self.assertTrue(AuditEvent.objects.filter(hospital=self.a, action="opd.allergy_recheck.update").exists())
+        # calendar months back, the day clamped to the month's end; 0 = never re-ask
+        now = timezone.make_aware(datetime(2026, 8, 31, 10, 0))
+        self.assertEqual(self.a.allergy_recheck_since(now), timezone.make_aware(datetime(2026, 2, 28, 10, 0)))
+        self.a.allergy_recheck_months = 20
+        self.assertEqual(self.a.allergy_recheck_since(now), timezone.make_aware(datetime(2024, 12, 31, 10, 0)))
+        self.a.allergy_recheck_months = 0
+        self.assertIsNone(self.a.allergy_recheck_since(now))
 
     def test_add_department_rejects_case_insensitive_duplicate(self):
         self.client.force_login(self.admin)
@@ -589,6 +609,35 @@ class PrescriptionTests(TestCase):
         self.assertEqual((v.patient.nkda_by, v.patient.allergy_status_unrecorded), (self.doc.user, False))
         self.assertEqual(AuditEvent.objects.filter(action="patient.allergy.none", object_id=str(v.patient.pk)).count(), 1)
         self.assertFalse(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").exists())
+
+    def test_old_nkda_is_asked_again_after_the_recheck_period(self):
+        v = self.consulted(asked=False)
+        Patient.objects.filter(pk=v.patient_id).update(nkda_at=timezone.now() - timedelta(days=400), nkda_by=self.doc.user)
+        self.client.force_login(self.doc.user)
+        # the banner and the notice ask again; nothing is saved without an answer
+        self.assertContains(self.client.get(reverse("consultation", args=[v.pk])), "Allergy status not confirmed in the last 12 months")
+        page = self.prescribe(v)
+        self.assertContains(page, "<strong>Allergy status not confirmed in the last 12 months.</strong>")
+        self.assertContains(page, 'name="record_nkda"')
+        self.assertFalse(Prescription.objects.exists())
+        # an override freezes the stale state onto the prescription and is audited
+        data = {"items-TOTAL_FORMS": 5, "items-INITIAL_FORMS": 0, "items-MIN_NUM_FORMS": 1, "items-MAX_NUM_FORMS": 1000,
+                "items-0-medicine": "Paracetamol", "items-0-dose": "500 mg", "items-0-frequency": "TDS", "items-0-duration_days": 3}
+        self.client.post(reverse("prescribe", args=[v.pk]), {**data, "confirm_allergy": "1"})
+        self.assertTrue(Prescription.objects.get().allergy_status.startswith(
+            'Allergy status not confirmed in the last 12 months ("no known allergies" last confirmed'))
+        self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
+        # a longer period accepts the old confirmation; 0 switches re-asking off
+        for months in (24, 0):
+            Hospital.objects.filter(pk=v.hospital_id).update(allergy_recheck_months=months)
+            self.assertRedirects(self.prescribe(v), reverse("consultation", args=[v.pk]))
+        self.assertEqual(AuditEvent.objects.filter(action="opd.prescription.allergy_unrecorded").count(), 1)
+        self.assertTrue(Prescription.objects.latest("pk").allergy_status.startswith("No known allergies (confirmed"))
+        # asking again from the notice records a fresh confirmation
+        Hospital.objects.filter(pk=v.hospital_id).update(allergy_recheck_months=12)
+        self.assertRedirects(self.client.post(reverse("prescribe", args=[v.pk]), {**data, "record_nkda": "1"}),
+                             reverse("consultation", args=[v.pk]))
+        self.assertGreater(Patient.objects.get(pk=v.patient_id).nkda_at, timezone.now() - timedelta(minutes=1))
 
     def test_validation(self):
         v = self.consulted()
