@@ -4,6 +4,7 @@ import re
 from datetime import timedelta
 from importlib import import_module
 from io import StringIO
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import skipUnless
 
@@ -397,3 +398,47 @@ class RowLevelSecurityTests(TestCase):
         seen = CurrentHospitalMiddleware(lambda r: current_setting())(request)
         self.assertEqual(seen, str(a.pk))
         self.assertEqual(current_setting(), "")
+
+
+class ArchiveAuditLogTests(TestCase):
+    def test_archives_old_events_to_a_loadable_file_then_deletes_them(self):
+        import gzip
+
+        a, b = Hospital.objects.create(name="Alpha", mrn_prefix="A"), Hospital.objects.create(name="Beta", mrn_prefix="B")
+        old_a = AuditEvent.objects.create(hospital=a, action="patient.view", object_type="patients.patient", object_id="1")
+        old_b = AuditEvent.objects.create(hospital=b, action="patient.view", object_type="patients.patient", object_id="2")
+        recent = AuditEvent.objects.create(hospital=a, action="patient.view", object_type="patients.patient", object_id="3")
+        AuditEvent.objects.filter(pk__in=[old_a.pk, old_b.pk]).update(at=timezone.now() - timedelta(days=800))
+        AuditEvent.objects.filter(pk=recent.pk).update(at=timezone.now() - timedelta(days=700))
+
+        with TemporaryDirectory() as tmp:
+            with self.assertRaises(CommandError):  # a typo cannot wipe the recent log
+                call_command("archive_audit_log", os.path.join(tmp, "x.jsonl.gz"), "--days", "30", stdout=StringIO())
+            path = os.path.join(tmp, "audit.jsonl.gz")
+            out = StringIO()
+            call_command("archive_audit_log", path, stdout=out)  # default AUDIT_RETENTION_DAYS = 730
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                text = f.read()
+            archived = [obj.object for obj in serializers.deserialize("jsonl", text)]
+            self.assertEqual(sorted(e.pk for e in archived), sorted([old_a.pk, old_b.pk]))
+            self.assertIn("Archived 2 audit events", out.getvalue())
+            self.assertIn("  A: 1", out.getvalue())
+
+            self.assertFalse(AuditEvent.objects.filter(pk__in=[old_a.pk, old_b.pk]).exists())
+            self.assertTrue(AuditEvent.objects.filter(pk=recent.pk).exists())
+            self.assertEqual(AuditEvent.objects.filter(action="audit.archive", actor=None).count(), 2)  # one per hospital
+
+            AuditEvent.objects.filter(pk=recent.pk).update(at=timezone.now() - timedelta(days=800))
+            with self.assertRaises(CommandError):  # never overwrites
+                call_command("archive_audit_log", path, stdout=StringIO())
+            self.assertTrue(AuditEvent.objects.filter(pk=recent.pk).exists())  # refused run deletes nothing
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                self.assertEqual(f.read(), text)
+
+            out = StringIO()
+            call_command("archive_audit_log", os.path.join(tmp, "none.jsonl.gz"), "--days", "1000", stdout=out)
+            self.assertIn("nothing archived", out.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(tmp, "none.jsonl.gz")))
+
+            call_command("loaddata", path, stdout=StringIO())  # the archive restores with loaddata
+            self.assertTrue(AuditEvent.objects.filter(pk=old_a.pk).exists())

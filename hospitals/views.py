@@ -1,24 +1,27 @@
+import re
 import secrets
 from datetime import date, datetime, time, timedelta
-from functools import reduce
+from functools import reduce, wraps
 from operator import or_
 
 from django.apps import apps
+from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import CharField, Q
+from django.db.models import CharField, Count, Q
 from django.db.models.functions import Cast
 from django.utils import timezone
-from django.http import Http404, HttpResponseBadRequest
+from django.http import FileResponse, Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 
 from .forms import HospitalSettingsForm, StaffAddForm, StaffUpdateForm
 from .middleware import SESSION_KEY
-from .models import AuditEvent, Membership
+from .models import AuditEvent, Hospital, Membership
 from .permissions import require_perm
 
 
@@ -167,3 +170,63 @@ def audit_log(request):
     AuditEvent.record(request, "audit.view", request.hospital)
     page = Paginator(events, 100).get_page(request.GET.get("page"))
     return render(request, "hospitals/audit.html", {"page": page, "params": params, "patient": patient})
+
+
+ARCHIVE_NAME = re.compile(r"^audit-[0-9-]+\.jsonl\.gz$")
+
+
+def require_superuser(view):
+    """Platform-operator pages: one archive run spans every hospital, so no hospital role is enough."""
+
+    @wraps(view)
+    @login_required
+    def wrapper(request, *args, **kwargs):
+        if not request.user.is_superuser:
+            raise PermissionDenied
+        return view(request, *args, **kwargs)
+
+    return wrapper
+
+
+@require_superuser
+@require_http_methods(["GET", "POST"])
+def audit_retention(request):
+    """Audit events due for archiving per hospital, an Archive button, and the archive files written so far."""
+    days = settings.AUDIT_RETENTION_DAYS
+    archive_dir = settings.AUDIT_ARCHIVE_DIR
+    if request.method == "POST":
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        name = f"audit-{timezone.localtime():%Y-%m-%d-%H%M%S}.jsonl.gz"
+        try:
+            cutoff, per_hospital = archive_audit_events(archive_dir / name, days, actor=request.user)
+        except FileExistsError:
+            messages.error(request, f"{name} already exists; try again in a second.")
+        else:
+            if per_hospital:
+                messages.success(request, f"Archived {sum(per_hospital.values())} audit events to {name}.")
+            else:
+                messages.info(request, "Nothing was due; no file written.")
+        return redirect("audit_retention")
+    cutoff = cutoff_for(days)
+    hospitals = Hospital.objects.annotate(
+        online=Count("audit_events"), due=Count("audit_events", filter=Q(audit_events__at__lt=cutoff)),
+    ).order_by("name")
+    files = []
+    if archive_dir.is_dir():
+        for entry in sorted(archive_dir.iterdir(), reverse=True):
+            if ARCHIVE_NAME.match(entry.name) and entry.is_file():
+                stat = entry.stat()
+                files.append({"name": entry.name, "size": stat.st_size,
+                              "at": datetime.fromtimestamp(stat.st_mtime, tz=timezone.get_current_timezone())})
+    return render(request, "hospitals/audit_retention.html", {
+        "days": days, "cutoff": cutoff, "hospitals": hospitals, "files": files,
+        "due": sum(h.due for h in hospitals), "online": sum(h.online for h in hospitals),
+    })
+
+
+@require_superuser
+def audit_archive_download(request, name):
+    path = settings.AUDIT_ARCHIVE_DIR / name
+    if not ARCHIVE_NAME.match(name) or not path.is_file():
+        raise Http404
+    return FileResponse(open(path, "rb"), as_attachment=True, filename=name, content_type="application/gzip")

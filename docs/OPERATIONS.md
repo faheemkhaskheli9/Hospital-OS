@@ -122,6 +122,38 @@ clinical content) and a `hospital.purge` event. Staff accounts are kept too
 in. Last night's backups still hold the purged rows until they age out of
 retention.
 
+## Audit log retention (monthly)
+Every patient page view adds audit rows, so the log outgrows the clinical
+tables. Events older than `AUDIT_RETENTION_DAYS` (env, default 730 days,
+minimum 365) leave the database. Two ways, same code:
+
+**Web (platform operator):** sign in as a superuser and open
+`/audit/retention/` ("Audit retention" in the header). It lists events online
+and due per hospital, archives with one button into `AUDIT_ARCHIVE_DIR` (env,
+default `audit-archives/` in the project; named `audit-<local time>.jsonl.gz`)
+and lists the archive files for download. Hospital admins get 403: one run
+covers every hospital. Copy the files from that directory to off-host storage.
+
+![Audit retention page](screenshots/audit_retention_page.png)
+![After archiving](screenshots/audit_retention_archived.png)
+
+**Shell:**
+```bash
+python manage.py archive_audit_log audit-$(date +%F).jsonl.gz
+```
+- Writes the old events, oldest first, as a gzipped JSON-lines fixture, syncs
+  it to disk, then deletes exactly those rows in one transaction (a count
+  mismatch rolls back and removes the file). `--days N` overrides the setting.
+- Never overwrites: an existing file name is refused and nothing is deleted.
+- Adds one `audit.archive` event (no actor) per hospital that lost events.
+  Nothing to archive → no file, no event.
+- Take the nightly dump first, then archive. Store the file like a backup
+  (encrypted, off-host) for the retention period agreed with each customer.
+- To search an archive, load it into a scratch database of the same code
+  version: `python manage.py loaddata audit-YYYY-MM-DD.jsonl.gz`.
+
+![archive_audit_log run](screenshots/archive_audit_log.png)
+
 ## Restore drill (monthly)
 Do steps 2-3 against a scratch database from last night's dump, then compare
 counts with production:
