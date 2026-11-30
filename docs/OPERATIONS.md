@@ -78,6 +78,40 @@ python manage.py onboard_hospital "City General Hospital" CGH cityadmin [--curre
   too, until the first charge is posted; after that it is locked, because it
   is only a label on amounts already billed.
 
+## Import existing patients (go-live)
+```bash
+docker compose cp patients.csv web:/tmp/patients.csv
+docker compose exec web python manage.py import_patients CGH /tmp/patients.csv            # dry run: report only
+docker compose exec web python manage.py import_patients CGH /tmp/patients.csv --commit   # import
+```
+- UTF-8 CSV with the header `mrn,full_name,sex,date_of_birth,phone,cnic,address`; only `full_name` and
+  `sex` (M/F/O or male/female/other) are required, dates as `YYYY-MM-DD`. Excel: "CSV UTF-8".
+- Every row is checked like the registration form. Any row with an error stops the whole import
+  (nothing saved); the report gives the line numbers.
+- Possible duplicates (same phone or CNIC as an existing patient or an earlier row, or a matching name
+  with the same date of birth) are listed and **skipped**; check them with the hospital, then re-run with
+  `--allow-duplicates` only if they are different people.
+- A legacy `mrn` is kept (so old files still match); rows without one get the next MRN. The counter
+  moves past any kept MRN in the hospital's own format. Each patient gets a `patient.import` audit event.
+- Allergies are not imported: the system asks for allergy status at the first prescription.
+
+## Training hospital
+```bash
+docker compose exec web python manage.py seed_demo TRAIN --name "Training Hospital" --patients 40
+```
+A new hospital with one account per role (`train-admin`, `train-receptionist`, `train-doctor`, …) sharing a
+password printed once, departments with Monday–Saturday sittings, wards and beds, lab tests, medicines in
+stock, services and sample patients. Refused for a prefix that exists. Use it for training and UAT only;
+deactivate it before go-live (`/admin/` → Hospitals → untick active).
+
+## Load check
+`scripts/load_check.py` fills an **empty scratch database** with one large hospital (default 100,000
+patients, 200,000 visits with charges, 100,000 payments, 5,000 past stays, 160 open stays, 20,000 lab orders,
+1,000,000 audit events over two years) and times the busiest pages; over 1 s is marked SLOW. Run it before
+a release that changes a list, report or the audit viewer (instructions in the script's docstring).
+Last run (2026-11-30, PostgreSQL 16, one laptop core): every page under 0.55 s; slowest the 92-day report
+(0.54 s) and the lab worklist (0.50 s, 2,000 open tests).
+
 ## Database roles (row-level security)
 Tenant tables have PostgreSQL row-level security (hospitals migration `0003`):
 each request only sees and writes its own hospital's rows, even if a view
