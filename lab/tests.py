@@ -255,6 +255,43 @@ class LabOrderTests(TestCase):
         with self.assertRaises(ValueError):
             amendment.delete()
 
+    def test_amended_result_read_by_ordering_and_attending_doctor(self):
+        opd_order = LabOrder.objects.create(hospital=self.a, patient=self.patient, visit=self.visit, ordered_by=self.doc.user)
+        ipd_order = LabOrder.objects.create(hospital=self.a, patient=self.patient, admission=self.stay, ordered_by=self.doc2.user)
+        reported = dict(status="reported", result_value=Decimal("18.2"), unit="g/dL", ref_low=Decimal("13.5"), ref_high=Decimal("17.5"))
+        opd_hb = LabOrderItem.objects.create(order=opd_order, test=self.hb, **reported)
+        ipd_hb = LabOrderItem.objects.create(order=ipd_order, test=self.hb, **reported)
+        self.client.force_login(self.tech.user)
+        for item in (opd_hb, ipd_hb):
+            self.client.post(reverse("lab_item_amend", args=[item.pk]),
+                             {"result_value": "14.2", "result_text": "", "reason": "Transcription error", "amendments": 0})
+        self.assertEqual(self.client.get(reverse("lab_amended")).status_code, 403)  # the lab amends, doctors read
+        # doc ordered the OPD test and attends the stay: both; doc2 ordered the IPD test: that one only
+        self.client.force_login(self.doc.user)
+        page = self.client.get(reverse("lab_amended"))
+        self.assertContains(page, "Amended results (2)")
+        self.assertContains(page, "18.2 g/dL")
+        self.assertContains(self.client.get(reverse("lab_report", args=[opd_order.pk])), "not yet read by the doctor")
+        self.client.force_login(self.doc2.user)
+        self.assertContains(self.client.get(reverse("lab_amended")), "Amended results (1)")
+        self.assertEqual(self.client.post(reverse("lab_amendment_seen", args=[opd_hb.amendments.get().pk])).status_code, 404)
+        self.assertRedirects(self.client.post(reverse("lab_amendment_seen", args=[ipd_hb.amendments.get().pk])), reverse("lab_amended"))
+        self.assertNotContains(self.client.get(reverse("lab_amended")), "Amended results (")
+        self.assertEqual(self.client.post(reverse("lab_amendment_seen", args=[ipd_hb.amendments.get().pk])).status_code, 404)
+        # read once by anyone entitled clears it for everyone
+        self.client.force_login(self.doc.user)
+        self.assertContains(self.client.get(reverse("lab_amended")), "Amended results (1)")
+        self.assertContains(self.client.get(reverse("lab_report", args=[ipd_order.pk])), "read by doc2")
+        self.client.force_login(self.member("bdoc", self.b, Role.DOCTOR).user)
+        self.assertEqual(self.client.post(reverse("lab_amendment_seen", args=[opd_hb.amendments.get().pk])).status_code, 404)
+        self.client.force_login(self.nurse.user)
+        self.assertEqual(self.client.get(reverse("lab_amended")).status_code, 403)
+        self.assertEqual(AuditEvent.objects.filter(action="lab.amendment.seen", object_id=str(ipd_hb.pk)).count(), 1)
+        amendment = ipd_hb.amendments.get()
+        self.assertEqual(amendment.seen_by, self.doc2.user)
+        with self.assertRaises(ValueError):
+            amendment.save()
+
     def test_critical_limits_alert_and_acknowledge(self):
         # catalogue: limits must sit outside the reference range and low below high
         self.client.force_login(self.member("boss", self.a, Role.ADMIN).user)

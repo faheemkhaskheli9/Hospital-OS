@@ -5,6 +5,11 @@ hospital, then open to more). All 7 PRD milestones are done; v1 closes the
 safety gaps still open, makes the app deployable and operable, and proves it
 with a pilot.
 
+## Status (2026-11-30)
+Phases 1–3 are done and Phase 4's tooling is ready (`1.0.0-rc.1`, see [CHANGELOG](../CHANGELOG.md) and
+[TASKS.md](TASKS.md) "v1.0 release"). What remains needs the owner: the decisions below, staging UAT, the
+pilot go-live and two weeks of hypercare, run with [GO_LIVE.md](GO_LIVE.md); then tag `v1.0.0`.
+
 ## Exit criteria
 - Every task in "Must have" below is `[x]` in [TASKS.md](TASKS.md).
 - A pilot hospital has run registration → OPD → IPD → lab → pharmacy →
@@ -14,22 +19,22 @@ with a pilot.
   dependency scan, browser smoke test.
 - `v1.0.0` tagged with a CHANGELOG.
 
-## Phase 1 — Clinical and money gaps (must have)
+## Phase 1 — Clinical and money gaps (must have) ✅
 From the improvement plan in TASKS.md, patient-safety first.
 
 | # | Task | Why for v1 |
 |---|---|---|
-| 31 | Amended lab result seen by the ordering doctor | A changed result nobody reads is a safety risk |
-| 32 | Name spelling variants in duplicate-patient check | Duplicate records hide allergies |
-| 33 | NEWS2 early-warning score on the nursing chart | Deterioration shown as one number |
-| 24 | Opening float on till close | Till closes are wrong without it |
-| 25 | Supervisor sign-off for till differences | Cash control the pilot will ask for |
-| — | Mark task 8 (audit log retention) done | Implemented (`archive_audit_log`, `/audit/retention/`); list not updated |
+| 31 ✅ | Amended lab result seen by the ordering doctor | A changed result nobody reads is a safety risk |
+| 32 ✅ | Name spelling variants in duplicate-patient check | Duplicate records hide allergies |
+| 33 ✅ | NEWS2 early-warning score on the nursing chart | Deterioration shown as one number |
+| 24 ✅ | Opening float on till close | Till closes are wrong without it |
+| 25 ✅ | Supervisor sign-off for till differences | Cash control the pilot will ask for |
+| 8 ✅ | Mark task 8 (audit log retention) done | Implemented (`archive_audit_log`, `/audit/retention/`); list not updated |
 
 Post-v1 (nice to have): 28 discount approval request, 29 OPD waiting-time
 report, 34 change detail on remaining setup edits.
 
-## Phase 2 — Production hardening (must have)
+## Phase 2 — Production hardening (must have) ✅
 1. **App server and static files** — `gunicorn` + `whitenoise` pinned in
    `requirements.txt`; `collectstatic` in the deploy.
 2. **Container** — `Dockerfile` + `docker-compose.yml` (app, PostgreSQL 16,
@@ -50,7 +55,7 @@ report, 34 change detail on remaining setup edits.
 10. **CI additions** — `pip-audit`, a Playwright smoke test (sign in, register,
     book, admit, order lab, dispense, invoice), build of the Docker image.
 
-## Phase 3 — Pilot readiness (must have)
+## Phase 3 — Pilot readiness (must have) ✅
 1. **Patient import** — `import_patients <prefix> <file.csv>`: dry run,
    duplicate check, MRN kept or issued, audited. Go-live needs existing records.
 2. **Demo data** — `seed_demo <prefix>`: departments, doctors, wards, tariffs,
@@ -64,12 +69,16 @@ report, 34 change detail on remaining setup edits.
 6. **Security review** — tenant isolation (RLS on every table, 404 not 403),
    permission matrix test per role and URL, session and CSRF settings.
 
-## Phase 4 — Pilot and release
+## Phase 4 — Pilot and release (runbook ready; needs the owner)
 1. Deploy to staging; owner's UAT with the role guides.
 2. Go-live at the pilot hospital: onboard, import patients, train staff.
 3. Two weeks of hypercare: daily check of errors, till closes, audit, backups.
    Fix blockers only; log the rest for v1.1.
 4. Tag `v1.0.0`, write `CHANGELOG.md`, update README and PRD.
+
+Ready: [GO_LIVE.md](GO_LIVE.md) (staging, UAT checklist per role, production set-up, go-live day,
+hypercare, issue log), `manage.py daily_check` for the hypercare mornings, `CHANGELOG.md` at
+`1.0.0-rc.1`, README and PRD updated.
 
 ## Order of work
 Phase 1 (31, 32, 33, 24, 25) → Phase 2 (1–5, then 6–10) → Phase 3 →

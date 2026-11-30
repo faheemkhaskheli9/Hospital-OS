@@ -2,7 +2,6 @@
 {% block title %}Audit retention{% endblock %}
 {% block content %}
 <h1>Audit log retention</h1>
-{% for m in messages %}<p role="{% if m.level_tag == 'error' %}alert{% else %}status{% endif %}"{% if m.level_tag == 'error' %} class="errorlist"{% endif %}>{{ m }}</p>{% endfor %}
 <p>Events are kept online for {{ days }} days (<code>AUDIT_RETENTION_DAYS</code>). Older events, before {{ cutoff|date:"Y-m-d H:i" }}, move to a gzipped archive file and leave the database.</p>
 <table>
   <tr><th>Hospital</th><th>MRN prefix</th><th>Events online</th><th>Due for archiving</th></tr>

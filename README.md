@@ -7,6 +7,7 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 - Architecture and rules (tenancy, audit, MRN, money): [docs/TRD.md](docs/TRD.md)
 - Task status: [docs/TASKS.md](docs/TASKS.md)
 - v1.0 release plan: [docs/V1_PLAN.md](docs/V1_PLAN.md)
+- Role guides for training: [docs/guides/](docs/guides/README.md)
 
 ## What works today
 - Hospitals as tenants; staff belong to one or more hospitals with a role in each.
@@ -88,6 +89,16 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   occupancy and average length of stay, OPD visits per department, and revenue
   by source next to the money collected, and downloads the same figures as CSV.
 
+- Sign-in security: throttled sign-in, two-step sign-in (authenticator app) for admins in production,
+  forced change of temporary passwords, and "Reset sign-in" for admins on `/staff/`.
+- Clinical safety additions: doctors see and mark read lab results the lab amended; the duplicate check
+  matches spelling variants of names; the nursing chart shows a NEWS2 score with amber/red bands.
+- Tills start from an opening float, and large differences wait for a supervisor's sign-off.
+- Receipts, invoices and prescriptions print on A4 or an 80 mm receipt printer.
+- Go-live tools: `import_patients` (legacy records, dry run first), `seed_demo` (training hospital),
+  `daily_check` (morning check), role guides in [docs/guides/](docs/guides/README.md), and the pilot
+  runbook [docs/GO_LIVE.md](docs/GO_LIVE.md).
+
 ## Run locally
 ```bash
 python -m venv .venv
@@ -104,10 +115,19 @@ and purging one hospital's data:
 ```bash
 .venv/Scripts/python manage.py test
 ```
-CI runs the checks, migration check, tests on PostgreSQL 16, and `check --deploy`.
+CI runs the checks, migration check, tests on PostgreSQL 16, `check --deploy`,
+`pip-audit`, a browser smoke test and a build of the production image. The
+browser test runs locally with `pip install -r requirements-dev.txt`,
+`python -m playwright install chromium` and `BROWSER_TESTS=1 python manage.py test smoke`.
+
+## Deploy
+`docker compose up -d --build` after filling `.env` from `.env.example`:
+PostgreSQL 16, the app (gunicorn) and Caddy with automatic TLS. Details,
+backups and sign-in security: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Configuration
 SQLite by default. For PostgreSQL set `DB_ENGINE=django.db.backends.postgresql`
 and `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`. Production needs
 `DJANGO_DEBUG=0`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, and the
-`DJANGO_SECURE_HSTS_*` settings.
+`DJANGO_SECURE_HSTS_*` settings; optional `DJANGO_2FA_ROLES`,
+`LOGIN_LOCKOUT_*`, `SENTRY_DSN`, `DJANGO_ADMIN_ENABLED`, `DJANGO_LOG_LEVEL`.

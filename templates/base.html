@@ -12,6 +12,10 @@
     form p { margin: 8px 0; }
     .errorlist { color: #b00020; }
     .vflag { color: #b00020; }
+    .news2 { padding: 0 4px; border-radius: 3px; }
+    .news2-low-medium, .news2-medium { background: #ffd966; }
+    .news2-high { background: #b00020; color: #fff; }
+    @media print { .news2 { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
   </style>
 </head>
 <body>
@@ -25,17 +29,19 @@
         {% if request.membership.role == "doctor" %}· <a href="{% url 'opd_my_leave' %}">My leave</a>{% endif %}
         {% if request.membership.role in "nurse lab_tech" %}· <a href="{% url 'lab_worklist' %}">Lab worklist</a>{% endif %}
         {% if show_critical %}· <a href="{% url 'lab_critical' %}"{% if critical_count %} style="color:#b00020;font-weight:bold"{% endif %}>Critical results{% if critical_count %} ({{ critical_count }}){% endif %}</a>{% endif %}
+        {% if show_amended %}· <a href="{% url 'lab_amended' %}"{% if amended_count %} style="color:#b00020;font-weight:bold"{% endif %}>Amended results{% if amended_count %} ({{ amended_count }}){% endif %}</a>{% endif %}
         {% if show_allergy_review %}· <a href="{% url 'allergy_review' %}"{% if allergy_review_count %} style="color:#b00020;font-weight:bold"{% endif %}>Allergy review{% if allergy_review_count %} ({{ allergy_review_count }}){% endif %}</a>{% endif %}
         {% if request.membership.role in "admin pharmacist" %}· <a href="{% url 'pharmacy_medicines' %}">Pharmacy</a>{% endif %}
         {% if request.membership.role in "admin billing" %}· <a href="{% url 'billing_cash_report' %}">Cash report</a> · <a href="{% url 'billing_reports' %}">Reports</a>{% endif %}
         {% if request.membership.role in "receptionist billing" %}· <a href="{% url 'billing_till' %}">Close till</a>{% endif %}
         {% if request.membership.role == "pharmacist" %}· <a href="{% url 'pharmacy_dispense_queue' %}">Dispense</a> · <a href="{% url 'pharmacy_ward_queue' %}">Ward medicines</a>{% endif %}
         {% if user.is_superuser %}· <a href="{% url 'audit_retention' %}">Audit retention</a>{% endif %}
-        · <a href="{% url 'choose_hospital' %}">Switch hospital</a>
+        · <a href="{% url 'choose_hospital' %}">Switch hospital</a> · <a href="{% url 'password_change' %}">Password</a>
         <form method="post" action="{% url 'logout' %}" style="display:inline">{% csrf_token %}<button>Log out</button></form>
       </span>
     {% endif %}
   </header>
+  {% for m in messages %}<p role="{% if m.level_tag == 'error' %}alert{% else %}status{% endif %}"{% if m.level_tag == 'error' %} class="errorlist"{% endif %}>{{ m }}</p>{% endfor %}
   <main>{% block content %}{% endblock %}</main>
 </body>
 </html>

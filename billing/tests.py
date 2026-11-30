@@ -252,6 +252,9 @@ class BillingTests(TestCase):
         page = self.client.get(url)
         for text in ("Payment receipt #1", "Pat One", "A-1", "Card", "Part payment", "600.00", "Balance due: PKR 900"):
             self.assertContains(page, text)
+        self.assertContains(page, "size: A4")
+        self.assertContains(page, '<a href="?paper=80mm">80 mm receipt printer</a>', html=True)
+        self.assertContains(self.client.get(url + "?paper=80mm"), "size: 80mm 297mm")
         self.assertTrue(AuditEvent.objects.filter(action="billing.receipt.view", object_id=str(payment.pk)).exists())
         self.client.force_login(self.doc.user)
         self.assertEqual(self.client.get(url).status_code, 403)
@@ -466,30 +469,65 @@ class BillingTests(TestCase):
             self.assertEqual(self.client.get(till).status_code, 403)
 
         self.client.force_login(self.rec.user)
-        self.assertEqual(self.client.get(till).context["expected"], Decimal("1000"))
-        self.assertContains(self.client.post(till, {"counted": "990"}), "differs from the expected 1000", status_code=400)
-        self.assertEqual(self.client.post(till, {"counted": "-1"}).status_code, 400)
+        self.assertEqual(self.client.get(till).context["taken"], Decimal("1000"))
+        self.assertContains(self.client.post(till, {"opening_float": "0", "counted": "990"}), "differs from the expected 1000", status_code=400)
+        self.assertEqual(self.client.post(till, {"opening_float": "0", "counted": "-1"}).status_code, 400)
         self.assertFalse(TillClose.objects.exists())
-        self.assertRedirects(self.client.post(till, {"counted": "990", "reason": "Gave change twice"}), till)
+        self.assertRedirects(self.client.post(till, {"opening_float": "0", "counted": "990", "reason": "Gave change twice"}), till)
         close = TillClose.objects.get()
         self.assertEqual((close.cashier, close.opened_at, close.expected, close.difference), (self.rec.user, None, Decimal("1000"), Decimal("-10")))
         # the next shift starts from this close
-        self.assertEqual(self.client.get(till).context["expected"], 0)
-        self.assertRedirects(self.client.post(till, {"counted": "0"}), till)  # no difference, no reason needed
+        self.assertEqual(self.client.get(till).context["taken"], 0)
+        self.assertRedirects(self.client.post(till, {"opening_float": "0", "counted": "0"}), till)  # no difference, no reason needed
         self.assertEqual(TillClose.objects.first().opened_at, close.closed_at)
 
         self.client.force_login(cash)
-        self.assertEqual(self.client.get(till).context["expected"], Decimal("-200.50"))  # only their own cash
-        self.assertRedirects(self.client.post(till, {"counted": "0", "reason": "Refund paid from the float"}), till)
+        self.assertEqual(self.client.get(till).context["taken"], Decimal("-200.50"))  # only their own cash
+        # a refund-only shift with a 500 float: expected 299.50, not negative
+        self.assertRedirects(self.client.post(till, {"opening_float": "500", "counted": "299.50"}), till)
+        self.assertEqual((TillClose.objects.first().opening_float, TillClose.objects.first().expected), (Decimal("500"), Decimal("299.50")))
         self.assertEqual(AuditEvent.objects.filter(action="billing.till.close").count(), 3)
         report = self.client.get(reverse("billing_cash_report"))
         self.assertEqual(len(report.context["till_closes"]), 3)
         self.assertContains(report, "Gave change twice")
-
+        self.assertEqual(list(report.context["awaiting_signoff"]), [close])  # threshold 0: any difference
         with self.assertRaises(ValueError):
             close.save()
+
+    def test_till_float_default_and_signoff(self):
+        self.a.till_float, self.a.till_signoff_above = Decimal("1000"), Decimal("50")
+        self.a.save()
+        visit = self.book()
+        self.pay("visit", visit.pk, kind="payment", amount="1500")  # receptionist, cash
+        till = reverse("billing_till")
+        self.client.force_login(self.rec.user)
+        self.assertContains(self.client.get(till), 'value="1000.00"')  # float pre-filled from the settings
+        self.client.post(till, {"opening_float": "1000", "counted": "2470", "reason": "Short 30"})   # within 50: no sign-off
+        self.client.post(till, {"opening_float": "1000", "counted": "900", "reason": "Short 100"})   # beyond 50
+        small, big = TillClose.objects.order_by("pk")
+        self.assertEqual((small.needs_signoff, big.needs_signoff, big.expected), (False, True, Decimal("1000")))
+        url = reverse("billing_till_signoff", args=[big.pk])
+        self.assertEqual(self.client.post(url).status_code, 403)  # receptionists do not sign off
+        officer = self.member("officer", self.a, Role.BILLING).user
+        self.client.force_login(officer)
+        self.assertEqual(self.client.post(reverse("billing_till_signoff", args=[small.pk])).status_code, 400)
+        report = self.client.get(reverse("billing_cash_report"))
+        self.assertContains(report, "awaiting sign-off (1)")
+        self.assertRedirects(self.client.post(url), reverse("billing_cash_report") + f"?date={self.today.isoformat()}")
+        self.assertEqual(self.client.post(url).status_code, 400)  # once
+        big.refresh_from_db()
+        self.assertEqual(big.signed_off_by, officer)
+        self.assertEqual(AuditEvent.objects.get(action="billing.till.signoff").detail, "difference -100.00")
+        # nobody signs off their own till
+        self.client.post(till, {"opening_float": "0", "counted": "5", "reason": "Found 5"})
+        own = TillClose.objects.get(cashier=officer)
+        self.assertEqual(self.client.post(reverse("billing_till_signoff", args=[own.pk])).status_code, 400)
+        self.client.force_login(self.member("bbill", self.b, Role.BILLING).user)
+        self.assertEqual(self.client.post(reverse("billing_till_signoff", args=[own.pk])).status_code, 404)
         with self.assertRaises(ValueError):
-            close.delete()
+            big.save()
+        with self.assertRaises(ValueError):
+            big.delete()
 
     def test_census_and_revenue_report(self):
         at = lambda days_ago, hour: timezone.make_aware(datetime.combine(self.today - timedelta(days=days_ago), time(hour)))

@@ -1,4 +1,6 @@
 import os
+import sys
+import warnings
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -18,6 +20,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "accounts",
     "hospitals",
     "patients",
     "opd",
@@ -27,12 +30,15 @@ INSTALLED_APPS = [
     "billing",
 ]
 MIDDLEWARE = [
+    "config.ops.RequestIdMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "hospitals.middleware.CurrentHospitalMiddleware",
+    "accounts.middleware.AccountSecurityMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -46,6 +52,7 @@ TEMPLATES = [{
         "django.contrib.auth.context_processors.auth",
         "django.contrib.messages.context_processors.messages",
         "lab.context_processors.critical_results",
+        "lab.context_processors.amended_results",
         "ipd.context_processors.allergy_review",
     ]},
 }]
@@ -78,8 +85,25 @@ USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = Path(os.environ.get("DJANGO_STATIC_ROOT", BASE_DIR / "staticfiles"))
+# Static files are served by WhiteNoise from STATIC_ROOT (run collectstatic on deploy). Hashed names in
+# production for long caching; plain names in development and tests, which never run collectstatic.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage" if DEBUG
+                    else "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 LOGIN_URL = "login"
+# Sign-in throttling (accounts.forms): a username is refused for LOGIN_LOCKOUT_MINUTES after this many
+# failures in that window (since its last success); an address after LOGIN_LOCKOUT_IP_ATTEMPTS.
+LOGIN_LOCKOUT_ATTEMPTS = int(os.environ.get("LOGIN_LOCKOUT_ATTEMPTS", "5"))
+LOGIN_LOCKOUT_IP_ATTEMPTS = int(os.environ.get("LOGIN_LOCKOUT_IP_ATTEMPTS", "30"))
+LOGIN_LOCKOUT_MINUTES = int(os.environ.get("LOGIN_LOCKOUT_MINUTES", "15"))
+# Roles that must use an authenticator app at sign-in (superusers always do when this is not empty).
+# Admins by default in production; off in development unless set (DJANGO_2FA_ROLES="admin,billing").
+TWO_FACTOR_ROLES = [r for r in os.environ.get("DJANGO_2FA_ROLES", "" if DEBUG else "admin").split(",") if r.strip()]
+# /admin/ (Django admin, superusers only); set DJANGO_ADMIN_ENABLED=0 to remove it.
+ADMIN_ENABLED = os.environ.get("DJANGO_ADMIN_ENABLED", "1") == "1"
 LOGIN_REDIRECT_URL = "home"
 LOGOUT_REDIRECT_URL = "login"
 # Audit events older than this move to an archive file (manage.py archive_audit_log).
@@ -101,3 +125,27 @@ if not DEBUG:
     SECURE_HSTS_PRELOAD = os.environ.get("DJANGO_SECURE_HSTS_PRELOAD", "0") == "1"
     if os.environ.get("DJANGO_TRUST_X_FORWARDED_PROTO", "0") == "1":
         SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+if DEBUG:  # development and tests serve static files from the apps, so an empty STATIC_ROOT is expected
+    warnings.filterwarnings("ignore", message="No directory at")
+
+# The load balancer probes /healthz/ over plain HTTP.
+SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]
+
+# Logs go to stdout (the container runtime collects them), one line per record with the request id.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"request_id": {"()": "config.ops.RequestIdFilter"}},
+    "formatters": {"line": {"format": "%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "filters": ["request_id"], "formatter": "line"}},
+    # quiet under `manage.py test`, whose 403/404 checks would otherwise fill the output
+    "root": {"handlers": ["console"], "level": os.environ.get("DJANGO_LOG_LEVEL", "CRITICAL" if sys.argv[1:2] == ["test"] else "INFO")},
+    "loggers": {"django.db.backends": {"level": "WARNING"}},
+}
+
+# Error tracking: only with SENTRY_DSN; events are scrubbed of request data and users (config/ops.py).
+if os.environ.get("SENTRY_DSN"):
+    from config.ops import init_sentry
+
+    init_sentry(os.environ["SENTRY_DSN"], os.environ.get("SENTRY_ENVIRONMENT", "production"), os.environ.get("APP_RELEASE", ""))

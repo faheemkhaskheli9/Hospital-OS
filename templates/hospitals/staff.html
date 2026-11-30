@@ -3,7 +3,8 @@
 {% block content %}
 <h1>Staff</h1>
 {% if temp_password %}
-  <p role="alert">Account created. Temporary password (shown only once, give it to the staff member):
+  <p role="alert">{% if reset_for %}Sign-in reset for {{ reset_for.get_username }}{% else %}Account created{% endif %}.
+    Temporary password (shown only once, give it to the staff member in person; they must change it at sign-in):
     <code>{{ temp_password }}</code></p>
 {% endif %}
 <h2>Add staff</h2>
@@ -25,7 +26,9 @@
           {% for value, label in roles %}<option value="{{ value }}"{% if value == m.role %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select></td>
         <td><input type="checkbox" name="is_active" form="staff-{{ m.pk }}" aria-label="{{ m.user.get_username }} active"{% if m.is_active %} checked{% endif %}></td>
-        <td><form method="post" action="{% url 'staff_update' m.pk %}" id="staff-{{ m.pk }}">{% csrf_token %}<button type="submit">Save</button></form></td>
+        <td><form method="post" action="{% url 'staff_update' m.pk %}" id="staff-{{ m.pk }}">{% csrf_token %}<button type="submit">Save</button></form>
+          <form method="post" action="{% url 'staff_reset_sign_in' m.pk %}" style="display:inline"
+                onsubmit="return confirm('Give {{ m.user.get_username }} a new temporary password and reset their authenticator app?')">{% csrf_token %}<button type="submit">Reset sign-in</button></form></td>
       {% endif %}
     </tr>
   {% endfor %}

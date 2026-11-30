@@ -1,5 +1,59 @@
 # Operations runbook
 
+## Deploy (single host, Docker)
+The repository ships a production stack: `Dockerfile` (gunicorn, static files
+served by WhiteNoise, non-root user) and `docker-compose.yml` (PostgreSQL 16,
+the app, Caddy with automatic TLS).
+```bash
+cp .env.example .env            # fill in every value; keep .env out of git and backups
+docker compose up -d --build    # first start creates the database and the app role, then migrates
+docker compose exec web python manage.py onboard_hospital "City General Hospital" CGH cityadmin
+```
+- `deploy/initdb.sh` creates the app role `APP_DB_USER` on the first start of
+  the database volume: it owns the database but is **not** superuser and has
+  no `BYPASSRLS`, so row-level security applies (see "Database roles").
+  `POSTGRES_USER` stays the superuser for backups and restores.
+- The web container runs `migrate` before it starts (`RUN_MIGRATIONS=1`).
+  Take a backup before deploying a release that migrates.
+- Upgrade: `git pull && docker compose up -d --build web`. Roll back: check out
+  the previous tag and the same command; a release that migrated needs the
+  backup taken before it (migrations are not reversed automatically).
+- `GET /healthz/` answers 200 `{"status": "ok"}` when the database answers and
+  every migration is applied, else 503; no sign-in, no tenant data. It is
+  exempt from the HTTPS redirect for load balancers, which must send a host
+  listed in `DJANGO_ALLOWED_HOSTS` (the compose file adds `web` and `localhost`).
+- Logs go to stdout (`docker compose logs web`), one line per record with the
+  request id; the response header `X-Request-ID` carries the same id, so a
+  user's report ("it failed at 10:42") can be matched. A proxy's
+  `X-Request-ID` is reused when it sends one.
+- Error tracking: set `SENTRY_DSN` (optional, `SENTRY_ENVIRONMENT`,
+  `APP_RELEASE`). Events keep the URL path, method and stack only: request
+  body, query string, cookies, headers, user, breadcrumbs and local variables
+  are removed before sending (`config/ops.py`), so no patient data leaves.
+- Scheduled jobs: install `deploy/crontab.example` on the host (daily
+  `deploy/backup.sh` + off-host copy, monthly audit archive). The restore drill
+  stays manual.
+
+## Sign-in security
+- **Throttling**: a username is refused for `LOGIN_LOCKOUT_MINUTES` (15) after
+  `LOGIN_LOCKOUT_ATTEMPTS` (5) failures in that window since its last success;
+  an address after `LOGIN_LOCKOUT_IP_ATTEMPTS` (30). The admin site's login
+  goes through the same form.
+- **Two-step sign-in**: roles in `DJANGO_2FA_ROLES` (default `admin` in
+  production) and every superuser set up an authenticator app (TOTP) at their
+  first sign-in and enter its code at every sign-in. Five wrong codes sign the
+  user out.
+- **Temporary passwords** (new staff, `onboard_hospital`, resets) must be
+  changed at the first sign-in; nothing else opens until then.
+- **Lost password or phone**: the hospital admin uses "Reset sign-in" on
+  `/staff/` (new temporary password shown once, authenticator forgotten,
+  audited as `staff.reset_sign_in`). It is refused for accounts that also work
+  in another hospital and for superusers; the operator resets those:
+  `docker compose exec web python manage.py reset_sign_in <username>`.
+- Every sign-in, failure, lockout and second-factor check is kept in
+  `SignInEvent`, readable by superusers in `/admin/` (superusers only; set
+  `DJANGO_ADMIN_ENABLED=0` to remove it).
+
 ## Onboard a hospital
 ```bash
 python manage.py onboard_hospital "City General Hospital" CGH cityadmin [--currency PKR]
@@ -23,6 +77,40 @@ python manage.py onboard_hospital "City General Hospital" CGH cityadmin [--curre
   sets it at `/settings/` (0–120 months, audited). The currency is set there
   too, until the first charge is posted; after that it is locked, because it
   is only a label on amounts already billed.
+
+## Import existing patients (go-live)
+```bash
+docker compose cp patients.csv web:/tmp/patients.csv
+docker compose exec web python manage.py import_patients CGH /tmp/patients.csv            # dry run: report only
+docker compose exec web python manage.py import_patients CGH /tmp/patients.csv --commit   # import
+```
+- UTF-8 CSV with the header `mrn,full_name,sex,date_of_birth,phone,cnic,address`; only `full_name` and
+  `sex` (M/F/O or male/female/other) are required, dates as `YYYY-MM-DD`. Excel: "CSV UTF-8".
+- Every row is checked like the registration form. Any row with an error stops the whole import
+  (nothing saved); the report gives the line numbers.
+- Possible duplicates (same phone or CNIC as an existing patient or an earlier row, or a matching name
+  with the same date of birth) are listed and **skipped**; check them with the hospital, then re-run with
+  `--allow-duplicates` only if they are different people.
+- A legacy `mrn` is kept (so old files still match); rows without one get the next MRN. The counter
+  moves past any kept MRN in the hospital's own format. Each patient gets a `patient.import` audit event.
+- Allergies are not imported: the system asks for allergy status at the first prescription.
+
+## Training hospital
+```bash
+docker compose exec web python manage.py seed_demo TRAIN --name "Training Hospital" --patients 40
+```
+A new hospital with one account per role (`train-admin`, `train-receptionist`, `train-doctor`, …) sharing a
+password printed once, departments with Monday–Saturday sittings, wards and beds, lab tests, medicines in
+stock, services and sample patients. Refused for a prefix that exists. Use it for training and UAT only;
+deactivate it before go-live (`/admin/` → Hospitals → untick active).
+
+## Load check
+`scripts/load_check.py` fills an **empty scratch database** with one large hospital (default 100,000
+patients, 200,000 visits with charges, 100,000 payments, 5,000 past stays, 160 open stays, 20,000 lab orders,
+1,000,000 audit events over two years) and times the busiest pages; over 1 s is marked SLOW. Run it before
+a release that changes a list, report or the audit viewer (instructions in the script's docstring).
+Last run (2026-11-30, PostgreSQL 16, one laptop core): every page under 0.55 s; slowest the 92-day report
+(0.54 s) and the lab worklist (0.50 s, 2,000 open tests).
 
 ## Database roles (row-level security)
 Tenant tables have PostgreSQL row-level security (hospitals migration `0003`):
@@ -155,6 +243,14 @@ python manage.py archive_audit_log audit-$(date +%F).jsonl.gz
 ![archive_audit_log run](screenshots/archive_audit_log.png)
 
 ## Restore drill (monthly)
+With the compose stack, restore last night's dump into a scratch database on the same server:
+```bash
+docker compose exec -T db createdb -U postgres -O hospitalos_app hospitalos_drill
+docker compose exec -T db pg_restore -U postgres -d hospitalos_drill < backups/hospitalos-YYYY-MM-DD-HHMM.dump
+docker compose run --rm -e RUN_MIGRATIONS=0 -e DB_NAME=hospitalos_drill web python manage.py migrate --check
+docker compose exec -T db dropdb -U postgres hospitalos_drill   # after comparing counts
+```
+
 Do steps 2-3 against a scratch database from last night's dump, then compare
 counts with production:
 ```bash

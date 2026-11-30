@@ -15,7 +15,7 @@ from ipd.models import Admission
 from opd.models import Visit
 
 from .forms import AmendForm, LabOrderForm, LabTestForm, ResultForm
-from .models import UNACKNOWLEDGED_CRITICAL, LabOrder, LabOrderItem, LabResultAmendment, LabTest
+from .models import UNACKNOWLEDGED_CRITICAL, LabOrder, LabOrderItem, LabResultAmendment, LabTest, unseen_amendments_for
 
 Status = LabOrderItem.Status
 RECENT_REPORT = timedelta(hours=24)  # a result this fresh usually answers the question a repeat would ask
@@ -242,6 +242,27 @@ def item_acknowledge(request, pk):
     return redirect("lab_critical")
 
 
+@require_perm("lab.amended")
+def amended(request):
+    """Corrected results the signed-in doctor ordered, or that belong to a stay they attend, not yet read."""
+    amendments = unseen_amendments_for(request.hospital, request.user).select_related(
+        "item__test", "item__order__patient", "item__order__admission__bed__room__ward", "amended_by",
+    ).order_by("amended_at")
+    return render(request, "lab/amended.html", {"amendments": amendments})
+
+
+@require_perm("lab.amended")
+@require_POST
+def amendment_seen(request, pk):
+    """The ordering or attending doctor records that they have read a corrected result."""
+    with transaction.atomic():
+        amendment = get_object_or_404(unseen_amendments_for(request.hospital, request.user).select_for_update(of=("self",)), pk=pk)
+        amendment.seen_by, amendment.seen_at = request.user, timezone.now()
+        amendment.save(update_fields=["seen_by", "seen_at"])
+        AuditEvent.record(request, "lab.amendment.seen", amendment.item)
+    return redirect("lab_amended")
+
+
 @require_perm("lab.report")
 def report(request, pk):
     """Printable lab report of one order; tests not yet reported show their status."""
@@ -253,7 +274,7 @@ def report(request, pk):
     AuditEvent.record(request, "lab.report.view", lab_order)
     return render(request, "lab/report.html", {
         "o": lab_order,
-        "items": lab_order.items.select_related("test", "reported_by", "cancelled_by", "critical_ack_by").prefetch_related("amendments__amended_by"),
+        "items": lab_order.items.select_related("test", "reported_by", "cancelled_by", "critical_ack_by").prefetch_related("amendments__amended_by", "amendments__seen_by"),
         "can_ack": has_perm(request.membership, "lab.critical"),
         "can_cancel": has_perm(request.membership, "lab.cancel"),
         "can_amend": has_perm(request.membership, "lab.work"),

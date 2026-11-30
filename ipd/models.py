@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -132,12 +134,27 @@ class Transfer(models.Model):
         raise ValueError("Transfers are append-only.")
 
 
+def _band(value, bands):
+    """Points for `value` from [(upper bound inclusive, points), ...]; the last bound is None (no limit)."""
+    return next(points for bound, points in bands if bound is None or value <= bound)
+
+
 class NursingEntry(Vitals):
     """One row of an admission's nursing chart: a set of vitals, a note, or both. Append-only;
     a mistake is put right by a later entry that says so."""
 
+    class Consciousness(models.TextChoices):
+        ALERT = "A", "Alert"
+        CONFUSION = "C", "New confusion"
+        VOICE = "V", "Responds to voice"
+        PAIN = "P", "Responds to pain"
+        UNRESPONSIVE = "U", "Unresponsive"
+
     hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="+")
     admission = models.ForeignKey(Admission, on_delete=models.PROTECT, related_name="nursing_entries")
+    # NEWS2 needs these two besides the shared vitals; blank = not assessed
+    on_oxygen = models.BooleanField("On supplemental oxygen", null=True, blank=True)
+    consciousness = models.CharField("Consciousness (ACVPU)", max_length=1, choices=Consciousness.choices, blank=True)
     note = models.TextField(blank=True)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     recorded_at = models.DateTimeField(auto_now_add=True)
@@ -150,6 +167,38 @@ class NursingEntry(Vitals):
         if admission is None:
             return None, None
         return admission.patient, timezone.localdate(self.recorded_at) if self.recorded_at else timezone.localdate()
+
+    # NEWS2 (Royal College of Physicians, 2017), SpO2 scale 1: (upper bound inclusive, points)
+    NEWS2_BANDS = {
+        "resp_rate": [(8, 3), (11, 1), (20, 0), (24, 2), (None, 3)],
+        "spo2": [(91, 3), (93, 2), (95, 1), (None, 0)],
+        "bp_systolic": [(90, 3), (100, 2), (110, 1), (219, 0), (None, 3)],
+        "pulse": [(40, 3), (50, 1), (90, 0), (110, 1), (130, 2), (None, 3)],
+        "temperature_c": [(Decimal("35.0"), 3), (Decimal("36.0"), 1), (Decimal("38.0"), 0), (Decimal("39.0"), 1), (None, 2)],
+    }
+
+    @property
+    def news2(self):
+        """{"score", "band" ("low" | "low-medium" | "medium" | "high"), "points": {field: n}} for an adult entry
+        with all seven parameters; None for a child or an incomplete set (a partial score would read falsely low)."""
+        months = self.age_months
+        if months is not None and months < self.ADULT_FROM_MONTHS:
+            return None
+        if any(getattr(self, f) is None for f in self.NEWS2_BANDS) or self.on_oxygen is None or not self.consciousness:
+            return None
+        points = {f: _band(getattr(self, f), bands) for f, bands in self.NEWS2_BANDS.items()}
+        points["on_oxygen"] = 2 if self.on_oxygen else 0
+        points["consciousness"] = 0 if self.consciousness == self.Consciousness.ALERT else 3
+        score = sum(points.values())
+        if score >= 7:
+            band = "high"
+        elif score >= 5:
+            band = "medium"
+        elif 3 in points.values():
+            band = "low-medium"
+        else:
+            band = "low"
+        return {"score": score, "band": band, "points": points}
 
     def save(self, *args, **kwargs):
         if self.pk is not None:

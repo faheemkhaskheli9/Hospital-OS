@@ -125,8 +125,11 @@ class TransferForm(forms.Form):
 class NursingEntryForm(forms.ModelForm):
     class Meta:
         model = NursingEntry
-        fields = [*NursingEntry.VITAL_FIELDS, "note"]
-        widgets = {"note": forms.Textarea(attrs={"rows": 3})}
+        fields = [*NursingEntry.VITAL_FIELDS, "on_oxygen", "consciousness", "note"]
+        widgets = {
+            "note": forms.Textarea(attrs={"rows": 3}),
+            "on_oxygen": forms.Select(choices=[("unknown", "—"), ("false", "No (room air)"), ("true", "Yes")]),
+        }
 
     def clean(self):
         data = super().clean()

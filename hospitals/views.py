@@ -12,8 +12,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import CharField, Count, Q
-from django.db.models.functions import Cast
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.http import FileResponse, Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -46,11 +45,15 @@ PATIENT_LINKS = {
 
 
 def patient_events(patient):
-    """Q for audit events on any record of `patient`; one SQL subquery per object type."""
-    q = Q()
+    """Q for audit events on any record of `patient`. The record ids are read first (a patient has few), so
+    the audit query is a list of (object_type, object_id) lookups the (hospital, object_type, object_id)
+    index answers directly, instead of one correlated subquery per type over the whole log."""
+    q = Q(pk__in=[])
     for label, paths in PATIENT_LINKS.items():
         owned = apps.get_model(label).objects.filter(reduce(or_, (Q(**{p: patient.pk}) for p in paths)))
-        q |= Q(object_type=label, object_id__in=owned.annotate(key=Cast("pk", CharField())).values("key"))
+        ids = [str(pk) for pk in owned.values_list("pk", flat=True)]
+        if ids:
+            q |= Q(object_type=label, object_id__in=ids)
     return q
 
 
@@ -88,9 +91,12 @@ def staff_list(request):
         with transaction.atomic():
             user = get_user_model().objects.filter(username=username).first()
             if user is None:
-                # ponytail: no email yet, so the admin hands this over; add forced change / reset links with email
+                # no email yet: the admin hands the temporary password over; it must be changed at first sign-in
+                from accounts.models import Security
+
                 temp_password = secrets.token_urlsafe(12)
                 user = get_user_model().objects.create_user(username, password=temp_password)
+                Security.objects.create(user=user, must_change_password=True)
             membership, created = Membership.objects.get_or_create(
                 user=user, hospital=request.hospital, defaults={"role": role},
             )
@@ -118,6 +124,36 @@ def staff_update(request, pk):
     form.save()
     AuditEvent.record(request, "staff.update", membership, AuditEvent.form_changes(form))
     return redirect("staff_list")
+
+
+@require_perm("staff.manage")
+@require_POST
+def staff_reset_sign_in(request, pk):
+    """A staff member forgot their password or lost their phone: a new temporary password, shown once, that
+    must be changed at the next sign-in, and their authenticator app forgotten (set up again). Only for
+    someone who works in no other hospital and is not a platform superuser, so an admin can never take
+    over an account another hospital relies on; for those, the operator runs `manage.py reset_sign_in`."""
+    from accounts.models import Security, SignInEvent
+
+    membership = get_object_or_404(Membership.objects.select_related("user"), pk=pk, hospital=request.hospital)
+    user = membership.user
+    if user.pk == request.user.pk:
+        raise PermissionDenied
+    if user.is_superuser or user.memberships.exclude(hospital=request.hospital).exists():
+        return HttpResponseBadRequest("This account also works elsewhere; ask the platform operator to reset it.")
+    temp_password = secrets.token_urlsafe(12)
+    with transaction.atomic():
+        user.set_password(temp_password)
+        user.save(update_fields=["password"])
+        Security.objects.update_or_create(user=user, defaults={
+            "must_change_password": True, "totp_secret": "", "totp_confirmed_at": None})
+        SignInEvent.record(request, SignInEvent.Action.RESET, user=user)
+        AuditEvent.record(request, "staff.reset_sign_in", membership)
+    memberships = request.hospital.memberships.select_related("user").order_by("-is_active", "user__username")
+    return render(request, "hospitals/staff.html", {
+        "form": StaffAddForm(), "memberships": memberships, "temp_password": temp_password, "reset_for": user,
+        "roles": Membership.Role.choices,
+    })
 
 
 @require_perm("hospital.settings")

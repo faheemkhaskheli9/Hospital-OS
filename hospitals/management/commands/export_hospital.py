@@ -16,6 +16,8 @@ CHILDREN = {
     "lab.laborderitem": "order__hospital",
     "lab.labresultamendment": "item__order__hospital",
 }
+# Platform-wide apps: their rows are not one hospital's (sign-in log, per-account security state).
+PLATFORM_APPS = {"accounts"}
 # Staff accounts go out without password hashes or platform-level flags.
 USER_FIELDS = ("username", "first_name", "last_name", "email", "is_active", "date_joined")
 
@@ -26,7 +28,7 @@ def tenant_querysets(hospital):
     model can never be left out silently."""
     yield "hospitals.hospital", Hospital.objects.filter(pk=hospital.pk)
     for app in apps.get_app_configs():
-        if app.name.startswith("django."):
+        if app.name.startswith("django.") or app.label in PLATFORM_APPS:
             continue
         for model in app.get_models():
             label = model._meta.label_lower

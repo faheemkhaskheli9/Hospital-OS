@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Not found{% endblock %}
+{% block content %}
+<h1>Not found</h1>
+<p>This page or record does not exist in the hospital you are working in.
+  If it belongs to another hospital, switch hospital first.</p>
+<p><a href="{% url 'home' %}">Back to the start page</a></p>
+{% endblock %}

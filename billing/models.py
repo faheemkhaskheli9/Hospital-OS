@@ -247,24 +247,41 @@ class Payment(AppendOnly):
 
 
 class TillClose(AppendOnly):
-    """A cashier closes their shift: the cash they count against the cash the system expects (their
-    cash payments and deposits minus cash refunds since their previous close). Append-only; a wrong
-    count is explained by the next close."""
+    """A cashier closes their shift: the cash they count against the cash the system expects (the opening
+    float plus their cash payments and deposits minus cash refunds since their previous close). Append-only
+    except the supervisor's sign-off; a wrong count is explained by the next close."""
 
     hospital = models.ForeignKey(Hospital, on_delete=models.PROTECT, related_name="till_closes")
     cashier = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     opened_at = models.DateTimeField(null=True, blank=True)  # the previous close; empty for the first one
     closed_at = models.DateTimeField()
-    expected = models.DecimalField(max_digits=12, decimal_places=2)
+    opening_float = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    expected = models.DecimalField(max_digits=12, decimal_places=2)  # opening float + net cash taken
     counted = models.DecimalField(max_digits=12, decimal_places=2)
     reason = models.CharField(max_length=200, blank=True)  # required when counted != expected
+    # a difference above Hospital.till_signoff_above needs a billing officer or admin other than the cashier
+    needs_signoff = models.BooleanField(default=False)
+    signed_off_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    signed_off_at = models.DateTimeField(null=True, blank=True)
+
+    SIGNOFF_FIELDS = {"signed_off_by", "signed_off_at"}
 
     class Meta:
         ordering = ["-closed_at", "-pk"]
 
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        if self.pk is not None and fields and set(fields) <= self.SIGNOFF_FIELDS:
+            return models.Model.save(self, *args, **kwargs)
+        return super().save(*args, **kwargs)
+
     @property
     def difference(self):
         return self.counted - self.expected
+
+    @property
+    def awaiting_signoff(self):
+        return self.needs_signoff and self.signed_off_at is None
 
 
 def till_expected(hospital, cashier, since, until):

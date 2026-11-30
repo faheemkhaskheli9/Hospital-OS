@@ -10,17 +10,18 @@ Role = Membership.Role
 ROLE_PERMISSIONS = {
     Role.ADMIN: {"patient.view", "patient.register", "staff.manage", "opd.setup", "opd.book", "opd.queue",
                  "ipd.setup", "ipd.board", "ipd.bed_status", "ipd.admit", "lab.setup", "pharmacy.catalogue",
-                 "billing.tariffs", "billing.view", "billing.report", "billing.adjust", "billing.discount_over_cap", "audit.view",
+                 "billing.tariffs", "billing.view", "billing.report", "billing.adjust", "billing.discount_over_cap", "billing.till_signoff", "audit.view",
                  "hospital.settings"},
     Role.RECEPTIONIST: {"patient.view", "patient.register", "opd.book", "opd.queue", "ipd.board", "ipd.admit", "billing.view",
                         "billing.collect"},
     Role.DOCTOR: {"patient.view", "allergy.record", "opd.queue", "opd.own_leave", "opd.consult", "opd.prescribe", "consultation.view", "ipd.board",
-                  "ipd.admit", "ipd.transfer", "ipd.discharge", "ipd.chart", "ipd.med_order", "lab.order", "lab.cancel", "lab.report", "lab.critical"},
+                  "ipd.admit", "ipd.transfer", "ipd.discharge", "ipd.chart", "ipd.med_order", "lab.order", "lab.cancel", "lab.report", "lab.critical",
+                  "lab.amended"},
     Role.NURSE: {"patient.view", "allergy.record", "opd.queue", "consultation.view", "ipd.board", "ipd.bed_status", "ipd.transfer",
                  "ipd.chart", "ipd.mar", "lab.collect", "lab.report", "lab.critical"},
     Role.LAB_TECH: {"patient.view", "lab.collect", "lab.work", "lab.cancel", "lab.report"},
     Role.PHARMACIST: {"patient.view", "pharmacy.catalogue", "pharmacy.stock", "pharmacy.dispense"},
-    Role.BILLING: {"patient.view", "billing.view", "billing.collect", "billing.report", "billing.adjust"},
+    Role.BILLING: {"patient.view", "billing.view", "billing.collect", "billing.report", "billing.adjust", "billing.till_signoff"},
 }
 
 
@@ -42,6 +43,7 @@ def require_perm(perm):
                 raise PermissionDenied
             return view(request, *args, **kwargs)
 
+        wrapper.required_perm = perm  # read by the permission-matrix test
         return wrapper
 
     return decorator

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 from datetime import timedelta
 from importlib import import_module
 from io import StringIO
@@ -98,14 +99,14 @@ class StaffManagementTests(TestCase):
         self.client.force_login(self.admin)
         self.assertContains(self.client.get(url), "Re-ask allergies after")
         for bad in ({"currency": "RUPEE", "allergy_recheck_months": 6}, {"currency": "USD", "allergy_recheck_months": -1},
-                    {"currency": "USD", "allergy_recheck_months": 121}, {"currency": "USD", "discount_cap_percent": 101}):
-            self.assertEqual(self.client.post(url, {"allergy_recheck_months": 6, "discount_cap_percent": 100, **bad}).status_code, 200)
-        self.assertRedirects(self.client.post(url, {"currency": "usd", "allergy_recheck_months": 6, "discount_cap_percent": 20}), url)
+                    {"currency": "USD", "allergy_recheck_months": 121}, {"currency": "USD", "discount_cap_percent": 101, "till_float": 0, "till_signoff_above": 0}):
+            self.assertEqual(self.client.post(url, {"allergy_recheck_months": 6, "discount_cap_percent": 100, "till_float": 0, "till_signoff_above": 0, **bad}).status_code, 200)
+        self.assertRedirects(self.client.post(url, {"currency": "usd", "allergy_recheck_months": 6, "discount_cap_percent": 20, "till_float": 0, "till_signoff_above": 0}), url)
         self.a.refresh_from_db()
         self.b.refresh_from_db()
         self.assertEqual((self.a.currency, self.a.allergy_recheck_months, self.a.discount_cap_percent), ("USD", 6, 20))
         self.assertEqual((self.b.currency, self.b.allergy_recheck_months, self.b.discount_cap_percent), ("PKR", 12, 100))
-        self.client.post(url, {"currency": "USD", "allergy_recheck_months": 6, "discount_cap_percent": 20})  # no change, no event
+        self.client.post(url, {"currency": "USD", "allergy_recheck_months": 6, "discount_cap_percent": 20, "till_float": 0, "till_signoff_above": 0})  # no change, no event
         self.assertEqual(AuditEvent.objects.get(hospital=self.a, action="hospital.settings.update").detail,
                          "currency: PKR → USD; allergy_recheck_months: 12 → 6; discount_cap_percent: 100 → 20")
         # the viewer's own audit.view event must not push the oldest row off the page
@@ -119,7 +120,7 @@ class StaffManagementTests(TestCase):
         visit = Visit.objects.create(hospital=self.a, patient=p, schedule=sitting, date=timezone.localdate(), token=1, kind="walk_in")
         Charge.objects.create(hospital=self.a, patient=p, visit=visit, source="service", description="ECG", quantity=1, unit_price=500)
         self.assertContains(self.client.get(url), "Locked")
-        self.client.post(url, {"currency": "EUR", "allergy_recheck_months": 0, "discount_cap_percent": 20})
+        self.client.post(url, {"currency": "EUR", "allergy_recheck_months": 0, "discount_cap_percent": 20, "till_float": 0, "till_signoff_above": 0})
         self.a.refresh_from_db()
         self.assertEqual((self.a.currency, self.a.allergy_recheck_months), ("USD", 0))  # window still editable
 
@@ -210,6 +211,9 @@ class OnboardHospitalTests(TestCase):
         self.assertTrue(membership.user.check_password(password))
         self.assertTrue(AuditEvent.objects.filter(hospital=hospital, action="hospital.onboard", actor=None).exists())
         self.assertTrue(self.client.login(username="cityadmin", password=password))
+        self.assertRedirects(self.client.get(reverse("staff_list")), reverse("password_change"))  # temporary password
+        self.client.post(reverse("password_change"), {"old_password": password, "new_password1": "Fresh-pass-2026",
+                                                      "new_password2": "Fresh-pass-2026"})
         self.assertEqual(self.client.get(reverse("staff_list")).status_code, 200)
 
     def test_existing_user_keeps_password_and_bad_input_creates_nothing(self):
@@ -442,3 +446,64 @@ class ArchiveAuditLogTests(TestCase):
 
             call_command("loaddata", path, stdout=StringIO())  # the archive restores with loaddata
             self.assertTrue(AuditEvent.objects.filter(pk=old_a.pk).exists())
+
+
+class SeedDemoTests(TestCase):
+    def test_builds_a_working_demo_hospital_once(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        from billing.models import Service
+        from ipd.models import Bed
+        from lab.models import LabTest
+        from opd.models import DoctorSchedule
+        from pharmacy.models import Medicine
+
+        out = StringIO()
+        call_command("seed_demo", "demo", "--patients", "12", stdout=out)
+        hospital = Hospital.objects.get(mrn_prefix="DEMO")
+        password = out.getvalue().rsplit(" ", 1)[1].strip()
+        self.assertEqual(Patient.objects.filter(hospital=hospital).count(), 12)
+        self.assertEqual(hospital.next_mrn, 13)
+        self.assertEqual(Membership.objects.filter(hospital=hospital, role=Role.DOCTOR).count(), 3)
+        self.assertEqual(DoctorSchedule.objects.filter(hospital=hospital).count(), 4 * 6 * 2)
+        self.assertEqual(Bed.objects.filter(hospital=hospital).count(), 8 + 4 + 4)
+        self.assertEqual((LabTest.objects.filter(hospital=hospital).count(), Medicine.objects.filter(hospital=hospital).count(),
+                          Service.objects.filter(hospital=hospital).count()), (7, 8, 5))
+        self.assertTrue(self.client.login(username="demo-receptionist", password=password))
+        self.assertContains(self.client.get(reverse("patient_list")), "DEMO-000001")
+        with self.assertRaises(CommandError):
+            call_command("seed_demo", "DEMO", stdout=StringIO())
+
+
+class DailyCheckTests(TestCase):
+    def test_reports_backup_age_and_open_items(self):
+        from decimal import Decimal
+
+        from billing.models import TillClose
+
+        a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        with TemporaryDirectory() as backups:
+            out = StringIO()
+            with self.assertRaises(SystemExit):  # no dump yet
+                call_command("daily_check", "--backup-dir", backups, stdout=out)
+            self.assertIn("no backup in", out.getvalue())
+            Path(backups, "hospitalos-2026-11-30-0215.dump").write_bytes(b"x" * 2048)
+            out = StringIO()
+            call_command("daily_check", "--backup-dir", backups, stdout=out)
+            self.assertIn("Nothing needs action", out.getvalue())
+            self.assertIn("Alpha (A)", out.getvalue())
+            TillClose.objects.create(hospital=a, closed_at=timezone.now(), expected=Decimal("100"), counted=Decimal("90"),
+                                     reason="short", needs_signoff=True)
+            out = StringIO()
+            with self.assertRaises(SystemExit):
+                call_command("daily_check", "--backup-dir", backups, stdout=out)
+            self.assertIn("A: 1 till differences awaiting sign-off", out.getvalue())
+            old = time.time() - 30 * 3600
+            os.utime(Path(backups, "hospitalos-2026-11-30-0215.dump"), (old, old))
+            out = StringIO()
+            with self.assertRaises(SystemExit):
+                call_command("daily_check", "--backup-dir", backups, stdout=out)
+            self.assertIn("newest backup is 30 hours old", out.getvalue())

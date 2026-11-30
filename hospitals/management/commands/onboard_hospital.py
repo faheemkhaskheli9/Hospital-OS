@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from accounts.models import Security
 from hospitals.models import AuditEvent, Hospital, Membership
 
 
@@ -30,9 +31,10 @@ class Command(BaseCommand):
             hospital.save()
             user = User.objects.filter(username=admin_username).first()
             if user is None:
-                # ponytail: no email yet, so the operator hands this over; add an invite link with email
+                # no email yet: the operator hands the password over; it must be changed at first sign-in
                 password = secrets.token_urlsafe(12)
                 user = User.objects.create_user(admin_username, password=password)
+                Security.objects.create(user=user, must_change_password=True)
             membership = Membership.objects.create(user=user, hospital=hospital, role=Membership.Role.ADMIN)
             AuditEvent.objects.create(
                 hospital=hospital, actor=None, action="hospital.onboard",

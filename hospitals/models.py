@@ -20,6 +20,12 @@ class Hospital(models.Model):
         default=12, help_text='Ask outpatients again when "no known allergies" is older than this; 0 = never.')
     discount_cap_percent = models.PositiveSmallIntegerField(
         default=100, help_text="Billing officers may discount up to this percent of an account's charges; above it only the admin. 100 = no cap.")
+    till_float = models.DecimalField(
+        max_digits=12, decimal_places=2, default=0,
+        help_text="Change money a cashier's drawer starts each shift with; pre-filled on the till close.")
+    till_signoff_above = models.DecimalField(
+        max_digits=12, decimal_places=2, default=0,
+        help_text="A till close whose count differs by more than this needs a supervisor's sign-off; 0 = any difference.")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -86,6 +92,11 @@ class AuditEvent(models.Model):
 
     class Meta:
         ordering = ["-at"]
+        indexes = [
+            # the audit viewer: one hospital newest first, and "every event on this patient's records"
+            models.Index(fields=["hospital", "-at"], name="audit_hospital_at"),
+            models.Index(fields=["hospital", "object_type", "object_id"], name="audit_hospital_object"),
+        ]
 
     def save(self, *args, **kwargs):
         if self.pk is not None:

@@ -116,6 +116,25 @@ class FoundationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertNotContains(self.client.get(response.url), "B-000001")
 
+    def test_name_spelling_variants_and_initials_match(self):
+        from .models import names_match
+        same = [("Muhammad Ahmed Khan", "Mohammad Ahmad Khan"), ("Muhammed Ali", "Ali"), ("Ayesha Bibi", "Aisha Bibi"),
+                ("Fatimah Noor", "Fatima Nur"), ("M. Ali Khan", "Muhammad Ali Khan"), ("A. Khan", "Ali Khan"),
+                ("Qasim Raza", "Kasim Raza"), ("Mr Usman", "Osman"),
+                ("Syed Hussain Shah", "syed husain shah"), ("Yousaf", "Yusuf")]
+        for a, b in same:
+            self.assertTrue(names_match(a, b), (a, b))
+        for a, b in [("Ali Khan", "Ali"), ("Ali Khan", "Bilal Khan"), ("A. Khan", "Usman Khan"), ("Sana", "Sara"), ("", "")]:
+            self.assertFalse(names_match(a, b), (a, b))
+        Patient.objects.create(hospital=self.a, mrn="A-000009", full_name="Muhammad Ahmed", sex="M", date_of_birth="1990-01-01")
+        Patient.objects.create(hospital=self.a, mrn="A-000010", full_name="Bilal Ahmed", sex="M", date_of_birth="1990-01-01")
+        self.client.force_login(self.reception)
+        response = self.client.post(reverse("patient_register"), {"full_name": "Mohd Ahmad", "sex": "M", "date_of_birth": "1990-01-01"})
+        self.assertContains(response, "A-000009")
+        self.assertNotContains(response, "A-000010")
+        other_day = self.client.post(reverse("patient_register"), {"full_name": "Mohd Ahmad", "sex": "M", "date_of_birth": "1990-01-02"})
+        self.assertEqual(other_day.status_code, 302)
+
     def test_phone_formats_are_normalised_for_duplicates_and_search(self):
         for raw in ["0300-1234567", "+92 300 1234567", "0092-300-1234567", "300 1234567", "(0300) 123 4567"]:
             self.assertEqual(normalize_phone(raw), "03001234567", raw)
@@ -206,3 +225,64 @@ class FoundationTests(TestCase):
         self.client.post(reverse("allergy_remove", args=[allergy.pk]), {"reason": "Entered in error"})
         self.assertContains(self.client.get(detail), "Allergy status not recorded")
         self.assertRedirects(self.client.post(none), detail)
+
+
+class ImportPatientsTests(TestCase):
+    def setUp(self):
+        import tempfile
+        self.a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        self.b = Hospital.objects.create(name="Beta", mrn_prefix="B")
+        Patient.objects.create(hospital=self.a, mrn="A-000001", full_name="Existing Ali", sex="M", phone="03001111111")
+        self.a.next_mrn = 2
+        self.a.save()
+        self.dir = tempfile.mkdtemp()
+
+    def run_import(self, text, *args):
+        import os
+        from io import StringIO
+        from django.core.management import call_command
+        path = os.path.join(self.dir, "p.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        out = StringIO()
+        call_command("import_patients", "a", path, *args, stdout=out)
+        return out.getvalue()
+
+    def test_dry_run_duplicates_legacy_mrn_and_commit(self):
+        from django.core.management.base import CommandError
+        csv_text = ("mrn,full_name,sex,date_of_birth,phone,cnic,address\n"
+                    "A-000050,Sana Bibi,female,1990-05-01,0300-2222222,,Street 1\n"
+                    ",Bilal Ahmed,M,,,,\n"
+                    ",Ali Existing,M,,+92 300 1111111,,\n"        # same phone as the existing patient
+                    "OLD-7,Mohammad Usman,m,1980-01-01,,,\n"
+                    ",Muhammad Usman,M,1980-01-01,,,\n")           # spelling variant of the line above
+        out = self.run_import(csv_text)
+        self.assertIn("5 rows: 3 to import, 0 with errors, 2 possible duplicates (skipped)", out)
+        self.assertIn("line 4: POSSIBLE DUPLICATE Ali Existing ~ A-000001 Existing Ali", out)
+        self.assertIn("line 6: POSSIBLE DUPLICATE Muhammad Usman ~ line 5 Mohammad Usman", out)
+        self.assertIn("Dry run", out)
+        self.assertEqual(Patient.objects.filter(hospital=self.a).count(), 1)
+        out = self.run_import(csv_text, "--commit")
+        self.assertIn("Imported 3 patients into Alpha", out)
+        mrns = dict(Patient.objects.filter(hospital=self.a).values_list("full_name", "mrn"))
+        self.assertEqual(mrns["Sana Bibi"], "A-000050")
+        self.assertEqual(mrns["Mohammad Usman"], "OLD-7")
+        self.assertEqual(mrns["Bilal Ahmed"], "A-000051")  # issued past the kept legacy number
+        sana = Patient.objects.get(mrn="A-000050")
+        self.assertEqual((sana.sex, sana.phone, sana.hospital), ("F", "03002222222", self.a))
+        self.assertEqual(AuditEvent.objects.filter(hospital=self.a, action="patient.import").count(), 3)
+        self.assertEqual(Patient.objects.filter(hospital=self.b).count(), 0)
+        # MRNs now taken: a re-run refuses the whole file
+        with self.assertRaisesMessage(CommandError, "nothing was imported"):
+            self.run_import(csv_text, "--commit")
+        self.assertEqual(Patient.objects.filter(hospital=self.a).count(), 4)
+
+    def test_errors_refuse_everything_and_bad_header(self):
+        from django.core.management.base import CommandError
+        with self.assertRaises(CommandError):
+            self.run_import("full_name,sex\nGood Name,M\n,F\nX,Q\n", "--commit")
+        self.assertEqual(Patient.objects.filter(hospital=self.a).count(), 1)
+        with self.assertRaisesMessage(CommandError, "unknown: surname"):
+            self.run_import("full_name,sex,surname\nA,M,B\n")
+        out = self.run_import("full_name,sex\nTwin,M\nTwin,M\n", "--commit", "--allow-duplicates")
+        self.assertIn("Imported 2 patients", out)

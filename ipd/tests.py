@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -309,6 +310,40 @@ class AdmissionTests(TestCase):
         self.assertEqual(self.client.post(url, {"note": "late"}).status_code, 400)  # chart closed
         self.assertNotContains(self.client.get(reverse("admission_detail", args=[stay.pk])), "Save chart entry")
         self.assertEqual(stay.nursing_entries.count(), 2)
+
+    def test_news2_score_on_nursing_chart(self):
+        self.client.force_login(self.rec.user)
+        self.admit(self.p1, self.bed1)
+        stay = Admission.objects.get()
+        url = reverse("admission_chart", args=[stay.pk])
+        normal = {"resp_rate": 16, "spo2": 97, "on_oxygen": "false", "bp_systolic": 120, "bp_diastolic": 80,
+                  "pulse": 80, "consciousness": "A", "temperature_c": "37.0"}
+        self.client.force_login(self.nurse.user)
+        self.client.post(url, normal)
+        self.client.post(url, {**normal, "consciousness": "V"})                      # single 3 → low-medium
+        self.client.post(url, {**normal, "resp_rate": 22, "spo2": 94, "pulse": 115})  # 2 + 1 + 2 = 5 → medium
+        self.client.post(url, {**normal, "resp_rate": 26, "spo2": 90, "on_oxygen": "true", "bp_systolic": 88,
+                               "pulse": 135, "consciousness": "C", "temperature_c": "39.5"})  # 3+3+2+3+3+3+2 = 19
+        self.client.post(url, {"spo2": 90})                                           # incomplete: no score
+        entries = list(stay.nursing_entries.order_by("pk"))
+        self.assertEqual([(e.news2 or {}).get("score") for e in entries], [0, 3, 5, 19, None])
+        self.assertEqual([(e.news2 or {}).get("band") for e in entries], ["low", "low-medium", "medium", "high", None])
+        self.assertEqual((entries[3].on_oxygen, entries[0].on_oxygen, entries[4].on_oxygen), (True, False, None))
+        detail = self.client.get(reverse("admission_detail", args=[stay.pk]))
+        self.assertContains(detail, '<strong class="news2 news2-high" title="NEWS2 high risk">19</strong>', html=False)
+        self.assertContains(detail, "On supplemental oxygen")
+        # band edges
+        e = entries[0]
+        for field, value, points in [("temperature_c", Decimal("35.0"), 3), ("temperature_c", Decimal("36.0"), 1),
+                                     ("temperature_c", Decimal("38.1"), 1), ("bp_systolic", 220, 3), ("pulse", 40, 3),
+                                     ("pulse", 91, 1), ("resp_rate", 8, 3), ("spo2", 96, 0)]:
+            setattr(e, field, value)
+            self.assertEqual(e.news2["points"][field], points, (field, value))
+            setattr(e, field, getattr(entries[0].__class__.objects.get(pk=e.pk), field))
+        # children are not scored (NEWS2 is for adults)
+        self.p1.date_of_birth = timezone.localdate() - timedelta(days=365 * 10)
+        self.p1.save()
+        self.assertIsNone(Admission.objects.get().nursing_entries.order_by("pk").first().news2)
 
     def test_medication_order_allergy_warning(self):
         self.client.force_login(self.rec.user)

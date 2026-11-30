@@ -160,6 +160,13 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Tests (no new method): `hospitals/tests.py` settings test checks the exact detail and that `/audit/` shows it (this caught the pagination bug); the staff test checks both role and deactivation details; `billing/tests.py` tariff test checks the from/to price; `ipd/tests.py` attending test checks "doctor: doc → doc2". Suite: 115 tests (2 skipped on SQLite)
   - Not covered yet: other edits still record no detail (service add/retire, OPD setup, ward toggles, lab test and medicine catalogue edits) — pass `AuditEvent.form_changes(form)` where a form exists; usernames in a detail are a snapshot (a later rename does not follow); the detail is free text, not structured, so it cannot be filtered on
 
+- [x] **Name spelling variants in the duplicate-patient check** (branch `main`, 2026-11-30)
+  - Why: the name + DOB match was exact, so `Muhammad` / `Mohammad`, `Ayesha` / `Aisha` or `M. Ali` slipped past and a returning patient got a second record with an empty allergy list
+  - `patients.models.names_match` (no model or migration change): words lower-cased, letters only, titles (Mr, Mrs, Dr, …) dropped, Muhammad spellings (incl. Mohd, Md) treated as one word and also tried dropped; each word folded to a skeleton (q→k, ph→f, trailing h after a vowel dropped, every vowel run → a, doubled letters once). Same number of words, each pair equal or an initial matching the other word's first letter as typed
+  - `possible_duplicates`: phone / CNIC as before, plus every patient born the same day whose name `names_match`es (compared in Python: one birthday's patients are few); at most 10
+  - Tests (`patients/tests.py`, +1): 10 matching pairs, 5 non-matching (incl. `A. Khan` vs `Usman Khan`, `Sana` vs `Sara`), registration warns on `Mohd Ahmad` for `Muhammad Ahmed` with the same DOB only
+  - Not covered yet: no match without a DOB on both records; reordered names (`Ali Muhammad` / `Muhammad Ali` after the prefix) and dropped surnames do not match; Urdu-script names are not folded
+
 ## Milestone 2 — OPD
 - [x] **Departments and doctor schedules** (branch `feat/m1-foundation`, 2026-10-03)
   - New `opd` app: `Department` (hospital, name unique per hospital, active flag) and `DoctorSchedule` (hospital, doctor = the doctor's `Membership`, department, weekday 0=Mon…6=Sun, start/end time, slot length default 15 min; DB check `end_time > start_time`)
@@ -339,6 +346,14 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Suite: 115 tests (2 skipped on SQLite)
   - Not covered yet: other tests may assert the absence of short strings on full pages the same way (not swept; the same fix applies if one flakes)
 
+- [x] **NEWS2 early-warning score on the nursing chart** (branch `main`, 2026-11-30)
+  - Why: each out-of-range vital was flagged on its own, so a patient deteriorating on several at once did not stand out
+  - `NursingEntry.on_oxygen` (yes / no / not assessed) and `consciousness` (ACVPU, blank = not assessed), migration `ipd/0007`; both on the chart form
+  - `NursingEntry.news2`: NEWS2 (RCP 2017, SpO₂ scale 1) from respiratory rate, SpO₂, oxygen, systolic BP, pulse, consciousness and temperature; band low (0–4), low-medium (any single parameter 3), medium (5–6), high (≥ 7). Only for adults (16+ or no date of birth) and only when all seven are recorded — a partial score would read falsely low
+  - Chart gains O₂, ACVPU and NEWS2 columns; the score is amber for low-medium / medium and red for high (kept when printed), with a legend
+  - Tests (`ipd/tests.py`, +1): scores 0, 3, 5, 19 and an incomplete entry; bands; band edges for temperature, BP, pulse, RR, SpO₂; no score for a child
+  - Not covered yet: no SpO₂ scale 2 (hypercapnic patients); no alert outside the chart (bed board, header); no escalation record
+
 ## Milestone 4 — Lab
 - [x] **Test catalogue with reference ranges** (branch `feat/m1-foundation`, 2026-10-04)
   - New `lab` app: `LabTest` (hospital, code, name, sample type blood / serum / urine / stool / swab / CSF / other, unit, reference low / high, reference text, active flag). Code is stored upper-case and unique per hospital (DB constraint + case-insensitive form check)
@@ -405,6 +420,14 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Inside the order transaction the admission row is locked and re-read: a discharge or a change of attending doctor since the form was checked returns 400 and saves nothing (as for medication orders). OPD orders are unchanged (only the sitting's doctor, as before)
   - Tests (`lab/tests.py`, `test_order_from_visit_and_admission` extended): doc2 sees the tick, is refused without it and nothing is saved, orders with it; the attending doctor sees no tick and orders straight away; the lab-order events are add, add, covering, add. Suite: 115 tests (2 skipped on SQLite)
   - Not covered yet: no "covering" period (each order is ticked, as for medication orders); cancelling a test stays open to any doctor (`lab.cancel`; cancelling is the safe direction); nurses cannot order tests on a doctor's verbal instruction
+
+- [x] **Amended lab result seen by the ordering doctor** (branch `main`, 2026-11-30)
+  - Why: an amended result showed "amended" on the report for good but nobody was told, so a doctor who acted on the first value might never see the correction
+  - `LabResultAmendment.seen_by` / `seen_at` (migration `lab/0006`); the only fields that may change on an amendment
+  - `/lab/amended/` (new `lab.amended` permission, doctors): unread amendments on orders the doctor placed or on stays they attend now, oldest first, with old and new result and the reason; "Mark read" records them and writes `lab.amendment.seen` (object = the item). Header link "Amended results (N)" in red while any are unread. Another doctor's or hospital's amendment is a 404
+  - The report shows "read by X <time>" or "not yet read by the doctor" beside each amendment
+  - Tests (`lab/tests.py`, +1): OPD and IPD amendments, ordering vs attending doctor, 403 for lab tech and nurse, 404 across doctors and hospitals, read once clears it, audit, append-only otherwise
+  - Not covered yet: no notification outside the app (SMS/e-mail); a doctor who has left the hospital keeps unread amendments nobody else sees
 
 ## Milestone 5 — Pharmacy
 - [x] **Medicine catalogue, batches with expiry, stock movements** (branch `feat/m1-foundation`, 2026-10-04)
@@ -563,6 +586,14 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Tests (`billing/tests.py`, +1 `test_discount_percent_and_cap_per_role`): cap 10% on a 1500 visit; the bill names the cap; neither or both of amount/percent 400; 10% → a −150.00 discount "Welfare (10%)"; one more unit 400 ("need the hospital admin"); the admin's 100% is refused (over the 1350 left), their 500 passes; 2 audit events. `hospitals/tests.py` settings test also saves and validates the cap (101 refused, other hospital keeps 100). Suite: 113 tests (2 skipped on SQLite)
   - Not covered yet: no pending-approval state (the admin re-enters the discount); the cap is per account, not per day or per officer; a write-off (`charge_cancel`) is not capped — it stays `billing.adjust` with a reason
 
+- [x] **Opening float and supervisor sign-off on till close** (branch `main`, 2026-11-30)
+  - Why: the drawer starts each shift with change money the system did not know about, so a refund-only shift showed negative expected cash; and a large difference was only explained by the cashier, never checked
+  - `Hospital.till_float` and `till_signoff_above` (both on `/settings/`, audited with the other settings; migration `hospitals/0013`). `TillClose.opening_float`, `needs_signoff`, `signed_off_by`, `signed_off_at` (migration `billing/0009`); the sign-off fields are the only ones that change after a close
+  - `/billing/till/`: the close form asks for the opening float (pre-filled with the hospital's), expected = float + cash taken since the last close; a difference above the threshold (0 = any) marks the close as needing sign-off. The close's audit event says float, expected and counted
+  - `POST /billing/till/<id>/signoff/` (new `billing.till_signoff`: admin, billing officer): only for a close awaiting sign-off and never by its own cashier (400); `billing.till.signoff` audit event with the difference. The cash report shows float and sign-off per close and lists every close awaiting sign-off, any day, with the button
+  - Tests (`billing/tests.py`, +1 and the till test extended): refund-only shift with a float expects 299.50; float pre-filled; within threshold no sign-off; receptionist 403, a close not needing it 400, once only, own till 400, other hospital 404; append-only otherwise
+  - Not covered yet: the float is typed per close, not counted out by a supervisor at shift start; no per-day float history
+
 ## Milestone 7 — Reports & SaaS ops
 - [x] **Census and revenue reports** (branch `feat/m1-foundation`, 2026-10-04)
   - One page, `/billing/reports/?from=YYYY-MM-DD&to=YYYY-MM-DD` (`billing.reports` view): default the last 7 days ending today, local time; `from` after `to`, a range of 92 days or more, or a bad date → 400. Gated by the existing `billing.report` permission (admin, billing officer); header link "Reports" next to "Cash report". No new model or migration — everything is read from admissions, visits, charges and payments
@@ -618,7 +649,7 @@ All PRD milestones are done. Next work, ranked by patient-safety and daily-use v
 5. [x] **CSV export of the census and revenue report** — `?format=csv` on the same view, one row per day plus totals, audited as an export (Milestone 7, 2026-10-06)
 6. [x] **Doctors enter their own leave** — `/opd/my-leave/`: a doctor adds and removes leave for themselves only; holidays stay with the admin (Milestone 2, 2026-10-06)
 7. [x] **Per-hospital data export for offboarding** — `export_hospital <MRN prefix> <file>`: one tenant's rows as a loadable fixture, no password hashes, never overwrites, fails on an unexported model (Milestone 7, 2026-10-06)
-8. [ ] **Audit log retention** — list pages add up to 25 rows per view; decide a retention / archive policy before the log table dominates backups. **Blocked on the owner**: medical-record and audit retention periods are a legal choice per jurisdiction; archiving deletes rows from an append-only table, so this waits for a stated period (re-ranked last 2026-10-06)
+8. [x] **Audit log retention** — list pages add up to 25 rows per view; decide a retention / archive policy before the log table dominates backups. **Blocked on the owner**: medical-record and audit retention periods are a legal choice per jurisdiction; archiving deletes rows from an append-only table, so this waits for a stated period (re-ranked last 2026-10-06)
 9. [x] **Re-ask allergy status after N months in OPD** — `Hospital.allergy_recheck_months` (default 12, 0 = off): an older NKDA stops OPD prescribing with the amber notice (Milestone 1, 2026-10-06)
 10. [x] **Rebook suggestions beyond the department** — falls back to the department's next 13 weeks, then other departments' next 4 weeks, with a heading saying which (Milestone 2, 2026-10-06)
 11. [x] **Frozen allergy line keeps its warning colour** — shared `_allergy_frozen.html` colours the printed line by its state (red / amber / plain) and keeps the colour when printed (Milestone 1, 2026-10-06)
@@ -635,16 +666,75 @@ All PRD milestones are done. Next work, ranked by patient-safety and daily-use v
 21. [x] **Discount limits per role** — amount or percent; `Hospital.discount_cap_percent` on `/settings/`, above it only the admin (Milestone 6, 2026-10-06)
 22. [x] **"Called" state in the OPD queue** — the sitting's doctor calls a token in (`Visit.called_at`, audited); the queue shows "In consultation" to every role (Milestone 2, 2026-10-06)
 23. [x] **Audit events say what changed** — `AuditEvent.detail` ("field: old → new") for settings, staff role/active, tariff prices and the attending doctor; "Change" column on `/audit/`; also fixed the viewer dropping the oldest event of the last page (Milestone 1, 2026-10-06)
-24. [ ] **Opening float on till close** — a cashier's drawer starts with change money; record the float at the first payment of a shift (or per close) so expected cash = float + cash in − cash out and refund-only shifts stop showing negative expected cash (Milestone 6 gap, added 2026-10-06)
-25. [ ] **Supervisor sign-off for till differences** — a close with a difference above a per-hospital threshold needs a billing officer or admin other than the cashier to confirm it; unconfirmed differences listed on the cash report (Milestone 6 gap, added 2026-10-06)
+24. [x] **Opening float on till close** — a cashier's drawer starts with change money; record the float at the first payment of a shift (or per close) so expected cash = float + cash in − cash out and refund-only shifts stop showing negative expected cash (Milestone 6 gap, added 2026-10-06)
+25. [x] **Supervisor sign-off for till differences** — a close with a difference above a per-hospital threshold needs a billing officer or admin other than the cashier to confirm it; unconfirmed differences listed on the cash report (Milestone 6 gap, added 2026-10-06)
 26. [x] **Inpatient orders from the attending team** — a non-attending doctor's medication order needs the audited "covering" tick; allergy review has a "My patients" filter (Milestone 3, 2026-10-06)
 27. [x] **Lab orders from the attending team** — a non-attending doctor's lab order on a stay needs the audited "covering" tick (`lab.order.covering`); a handover or discharge meanwhile refuses it (Milestone 4, 2026-10-06)
 28. [ ] **Discount approval request** — over the cap, the billing officer files a pending discount (amount, reason) that the admin approves or rejects from a list, instead of re-entering it from their own login (Milestone 6 gap, added 2026-10-06)
 29. [ ] **OPD waiting-time report** — per day, department and doctor: median and longest wait from booking (walk-ins) or sitting start (appointments) to `called_at`, with CSV like the census report (Milestone 7 gap, added 2026-10-06)
 30. [x] **Deflake the bed-board test** — bed labels asserted with their `<strong>` markup, which a CSRF token cannot contain (Milestone 3, test-only, 2026-10-06)
-31. [ ] **Amended lab result seen by the ordering doctor** — an amended result shows "amended" for good with no acknowledgement; list unread amendments to the ordering / attending doctor like critical results, acknowledged and audited (Milestone 4 gap, added 2026-10-06)
-32. [ ] **Name spelling variants in the duplicate-patient check** — `Muhammad` / `Mohammad` / `Muhammed` and initials slip past the exact name + DOB match, so a returning patient gets a second record with an empty allergy list; fold common spellings before comparing (Milestone 1 gap, added 2026-10-06)
-33. [ ] **Early-warning score on the nursing chart** — combine the flagged vitals into a NEWS2 score per entry (adults only) with an amber / red band, so a deteriorating inpatient shows as one number (Milestone 3 gap, added 2026-10-06)
+31. [x] **Amended lab result seen by the ordering doctor** — an amended result shows "amended" for good with no acknowledgement; list unread amendments to the ordering / attending doctor like critical results, acknowledged and audited (Milestone 4 gap, added 2026-10-06)
+32. [x] **Name spelling variants in the duplicate-patient check** — `Muhammad` / `Mohammad` / `Muhammed` and initials slip past the exact name + DOB match, so a returning patient gets a second record with an empty allergy list; fold common spellings before comparing (Milestone 1 gap, added 2026-10-06)
+33. [x] **Early-warning score on the nursing chart** — combine the flagged vitals into a NEWS2 score per entry (adults only) with an amber / red band, so a deteriorating inpatient shows as one number (Milestone 3 gap, added 2026-10-06)
 34. [ ] **Change detail on the remaining setup edits** — pass `AuditEvent.form_changes(form)` for service add/retire, OPD setup, ward toggles, lab test and medicine catalogue edits (Milestone 1 follow-up to 23, added 2026-10-06)
 
 Order of work from 2026-10-06 (patient safety, then money, then planning): 11, 12, 17, 15, 13, 16, 10, 14, 18, 19, 20, 21, 26, 22, 30, 23, 27 (done); then 31, 32, 24, 25, 28, 33, 29, 34; 8 waits for a retention period from the owner. Next up: 31.
+
+## v1.0 release
+Tracks [V1_PLAN.md](V1_PLAN.md). Phase 1 tasks are recorded in their milestones above (31, 32, 33, 24, 25; 8 was already done).
+
+### Phase 2 — Production hardening
+- [x] **App server, static files, container** (branch `main`, 2026-11-30)
+  - `gunicorn` and `whitenoise` pinned; WhiteNoise serves `STATIC_ROOT` with hashed, compressed names in production (plain storage in development and tests, which never run `collectstatic`)
+  - `Dockerfile` (python:3.12-slim, `collectstatic` at build, non-root user, `deploy/entrypoint.sh` migrates when `RUN_MIGRATIONS=1`), `.dockerignore`, `docker-compose.yml` (PostgreSQL 16 with a health check, the app, Caddy with automatic TLS), `.env.example`
+  - `deploy/initdb.sh` creates the app role on the first database start: owns the database, `NOSUPERUSER NOBYPASSRLS`
+  - Checked by hand: image built, stack up, web healthy, migrations applied, `hospitalos_app` = `f | f` for superuser/bypassrls, 28 RLS policies, onboarding inside the container, static CSS served, HTTP → HTTPS redirect, `deploy/backup.sh` wrote a 230 kB dump
+- [x] **Error pages and health check** (branch `main`, 2026-11-30)
+  - `400.html`, `403.html` (role not allowed), `404.html` (also for another hospital's record), standalone `500.html`; none shows request or record details
+  - `GET /healthz/`: 200 when the database answers and no migration is pending, else 503 (logged); no auth, no tenant data, exempt from the HTTPS redirect
+- [x] **Logging and error tracking** (branch `main`, 2026-11-30)
+  - `config.ops.RequestIdMiddleware`: request id from a safe `X-Request-ID` or a new uuid, on every log line (`LOGGING` to stdout, `DJANGO_LOG_LEVEL`) and in the response header
+  - Sentry only with `SENTRY_DSN`: `send_default_pii=False`, no local variables or breadcrumbs, and `scrub_event` keeps only method, URL path (no query) and stack; extra/contexts limited to runtime/os/trace
+- [x] **Sign-in protection, password change, sign-in reset** (branch `main`, 2026-11-30)
+  - New `accounts` app (platform-wide, skipped by the hospital export/purge): `SignInEvent` (append-only: sign-in, failure, lockout, second factor, password change, reset) and `Security` (forced password change, TOTP secret)
+  - Throttled sign-in form: refused before the password check after `LOGIN_LOCKOUT_ATTEMPTS` (5) failures of a username since its last success, or `LOGIN_LOCKOUT_IP_ATTEMPTS` (30) from an address, within `LOGIN_LOCKOUT_MINUTES` (15); `/admin/login/` redirects to it
+  - Every temporary password (new staff on `/staff/`, `onboard_hospital`, resets) must be changed before any other page opens; own password page at `/accounts/password_change/` (header link "Password")
+  - `/staff/` "Reset sign-in" (admin, audited `staff.reset_sign_in`): new temporary password shown once, authenticator forgotten; refused for the admin themselves, superusers and anyone with a membership in another hospital; `manage.py reset_sign_in <username>` for the operator
+- [x] **Two-step sign-in (TOTP)** (branch `main`, 2026-11-30)
+  - `accounts/totp.py` (RFC 6238 SHA-1, 6 digits, 30 s, ±1 step, a code accepted once; checked against the RFC test vector) — no new dependency
+  - `DJANGO_2FA_ROLES` (default `admin` in production, off in development) plus superusers: after sign-in only `/accounts/two-factor/` opens — setup with the key and `otpauth://` link the first time, the code every sign-in; 5 wrong codes sign the user out; `next` is checked to stay on this site
+- [x] **`/admin/` superusers only** (branch `main`, 2026-11-30): `has_permission` requires a superuser; `DJANGO_ADMIN_ENABLED=0` removes it
+- [x] **Scheduled jobs** (branch `main`, 2026-11-30): `deploy/backup.sh` (dump via the db container, keeps 14 days) and `deploy/crontab.example` (daily dump + off-host copy, monthly `archive_audit_log`); OPERATIONS.md "Deploy", "Sign-in security" and a compose restore drill
+- [x] **CI additions** (branch `main`, 2026-11-30)
+  - `dependencies` job: `pip-audit -r requirements.txt` — it found 32 known issues in Django 5.2.6, so Django is now 5.2.19 (no code change needed)
+  - `browser` job: `smoke/test_journey.py` (Playwright, skipped unless `BROWSER_TESTS=1`): reception registers and books, the doctor calls in, records, prescribes (recording NKDA) and orders HB, nurse collects, lab receives and reports 12.1 (L), pharmacy dispenses 6 tablets, reception admits, billing takes 1915.00 and issues the 1915.00 invoice. Passes locally against Chromium
+  - `image` job: builds the image, starts it against PostgreSQL 16 and waits for `/healthz/`
+  - Tests (`accounts/tests.py`, +11): lockout per username and per address, window expiry, admin login redirect; 2FA setup, verify, replay refused, drift window, off-site `next`, sign-out after wrong codes; RFC vector; admin reset and its refusals; forced change; operator command; admin site superusers only; health check, request id, pending migration and database failure; error pages; Sentry scrubbing. Suite then: 132 tests; at the end of v1 work: 142 (4 skipped on SQLite without a browser)
+  - Not covered yet: no recovery codes for a lost phone (the admin or operator resets); no WebAuthn; lockout state lives in the database (fine for one host, move to a cache with several); the image job does not run the browser test against the built image
+
+### Phase 3 — Pilot readiness
+- [x] **Patient import** (branch `main`, 2026-11-30)
+  - `manage.py import_patients <MRN prefix> <file.csv> [--commit] [--allow-duplicates]` (`patients/management/commands/import_patients.py`): header `mrn,full_name,sex,date_of_birth,phone,cnic,address` (full_name and sex required; male/female/other accepted); each row validated with `PatientForm` (phone normalised); any error refuses the whole file
+  - Possible duplicates against the hospital (`possible_duplicates`, incl. spelling variants) and against earlier rows are listed and skipped unless `--allow-duplicates`; dry run by default
+  - Legacy MRN kept when given (unique, ≤ 20 chars); the counter is moved past the highest kept MRN in the hospital's own format before issuing; one transaction, hospital row locked; `patient.import` audit event per patient (actor empty); row-level security scoped to the hospital while reading
+  - Tests (`patients/tests.py`, +2): dry run report, existing-phone and in-file spelling duplicates skipped, commit keeps `A-000050` and `OLD-7` and issues `A-000051`, audit events, re-run refused for taken MRNs; errors refuse everything; bad header; `--allow-duplicates`
+- [x] **Training data** (branch `main`, 2026-11-30): `manage.py seed_demo <MRN prefix> [--name] [--patients N] [--seed]` — new hospital only; 9 accounts (3 doctors) with one printed password, 4 departments × 6 days × 2 sittings, 3 wards / 16 beds, 7 lab tests with critical limits, 8 medicines in stock, 5 services, N patients; audited. Test (`hospitals/tests.py`, +1)
+- [x] **Load check** (branch `main`, 2026-11-30)
+  - `scripts/load_check.py` (scratch database only): 100k patients, 200k visits/charges, 100k payments, 5k stays + 160 open, 20k lab orders, 1M audit events over two years; times 17 pages as each role
+  - First run: audit log by MRN 1.4 s and 92-day report 1.6 s. Fixes: `AuditEvent` indexes `(hospital, -at)` and `(hospital, object_type, object_id)` (migration `hospitals/0014`); `patient_events` reads the patient's record ids first and filters by literal id lists instead of one correlated subquery per type; the report's census uses a binary search over the day boundaries and charges/payments are read as tuples, not model instances
+  - After: all 17 pages ≤ 0.55 s (audit by MRN 73 ms, 92-day report 0.54 s)
+- [x] **Print layouts** (branch `main`, 2026-11-30): `templates/_print_page.html` sets `@page` A4 (12 mm) on the receipt, invoice, prescription, lab report and discharge summary; `?paper=80mm` (link "80 mm receipt printer" on the receipt, invoice and prescription) switches to 80 mm roll paper with smaller type and no mid-number wrapping; colours kept in print. The browser test prints each to PDF and checks the page width (A4 210 mm / 80 mm), no sideways overflow at the printable width, and no on-screen controls
+- [x] **Role guides** (branch `main`, 2026-11-30): `docs/guides/` — one page each for reception, doctor, nurse, lab, pharmacy, billing and admin, plus what applies to everyone
+- [x] **Security review** (branch `main`, 2026-11-30)
+  - `hospitals/test_security.py`: every named route (94, admin site excluded) for GET and POST: signed out → sign-in redirect or 405 (only login, logout, health check public); for each of the 7 roles, a route whose `require_perm` the role lacks answers 403 (or 405), one it has never 403, and no route answers 5xx; another hospital's patient id → 404; session/CSRF/clickjacking settings; on PostgreSQL every tenant table has forced RLS and the `tenant_isolation` policy in the live database
+  - Removed Django's e-mail password-reset pages (no e-mail is configured; resets go through the admin)
+  - Full suite also run on PostgreSQL 16 locally: all pass
+  - Not covered yet: no external penetration test; the matrix uses missing ids, so per-object rules (sitting doctor, attending doctor) are covered by the module tests, not here
+
+### Phase 4 — Pilot and release
+- [x] **Runbook and tooling** (branch `main`, 2026-11-30)
+  - `docs/GO_LIVE.md`: staging checklist, UAT per role on the training hospital, owner sign-off, production set-up (onboard, import, staff), go-live day, two weeks of hypercare, issue log
+  - `manage.py daily_check [--backup-dir] [--hours]`: newest dump's age (> 26 h is a problem), sign-ins / failures / lockouts, and per hospital the audit activity, critical results unacknowledged > 1 h, amended results unread > 24 h, till differences awaiting sign-off; exits 1 when something needs action. The compose web service mounts `./backups` read-only for it. Test (`hospitals/tests.py`, +1)
+  - `CHANGELOG.md` at `1.0.0-rc.1`; README, PRD and V1_PLAN updated
+- [ ] **Staging UAT, pilot go-live and hypercare** — needs the owner: hosting decision, pilot hospital, retention periods, 2FA roles, printers (V1_PLAN "Decisions needed"); follow GO_LIVE.md
+- [ ] **Tag `v1.0.0`** — after hypercare meets the V1_PLAN exit criteria

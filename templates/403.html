@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Not allowed{% endblock %}
+{% block content %}
+<h1>Not allowed</h1>
+<p>Your role in this hospital does not allow this page. Ask your hospital admin if you need it.</p>
+<p><a href="{% url 'home' %}">Back to the start page</a></p>
+{% endblock %}

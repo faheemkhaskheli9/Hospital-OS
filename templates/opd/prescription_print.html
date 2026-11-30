@@ -10,6 +10,7 @@
     .cancelled { color: #b00; font-weight: bold; }
     @media print { .no-print { display: none; } }
   </style>
+  {% include "_print_page.html" %}
 </head>
 <body>
   <h1>{{ request.hospital.name }}</h1>
@@ -23,6 +24,6 @@
       <tr><td>{{ i.medicine }}</td><td>{{ i.dose }}</td><td>{{ i.get_frequency_display }}</td><td>{{ i.duration_days }}</td><td>{{ i.instructions|default:"" }}</td></tr>
     {% endfor %}
   </table>
-  <p class="no-print"><button onclick="window.print()">Print</button> <a href="{% url 'consultation' visit.pk %}">Back</a></p>
+  <p class="no-print"><button onclick="window.print()">Print</button> {% include "_paper_links.html" %} <a href="{% url 'consultation' visit.pk %}">Back</a></p>
 </body>
 </html>

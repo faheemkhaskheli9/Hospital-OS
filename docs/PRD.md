@@ -46,10 +46,14 @@ See [TASKS.md](TASKS.md) for status.
    deposits, IPD running bill, daily cash report.
 7. **Reports & SaaS ops** — census, revenue, hospital onboarding, backups.
 
+**v1.0** (first pilot hospital): milestones 1–7, the safety items of the improvement plan, production
+hardening and go-live tooling — see [V1_PLAN.md](V1_PLAN.md) and [CHANGELOG](../CHANGELOG.md).
+
 ## Non-negotiables
 - **Patient data never crosses hospitals.** A user only sees the hospital
   they are currently working in, and only what their role allows.
 - **Every access to a patient record is audited** — reads included.
+- **Admins prove a second factor** at sign-in in production; sign-in attempts are throttled and logged.
 - Money is computed by deterministic code with `Decimal`, never floats.
 - Clinical records are append-only in spirit: corrections are new entries,
   not silent overwrites.

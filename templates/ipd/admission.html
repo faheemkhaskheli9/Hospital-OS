@@ -37,7 +37,7 @@
 
 <h2>Nursing chart</h2>
 <table>
-  <tr><th>Time</th><th>BP</th><th>Pulse</th><th>Temp °C</th><th>RR</th><th>SpO₂</th><th>Weight</th><th>Note</th><th>By</th></tr>
+  <tr><th>Time</th><th>BP</th><th>Pulse</th><th>Temp °C</th><th>RR</th><th>SpO₂</th><th>O₂</th><th>ACVPU</th><th>NEWS2</th><th>Weight</th><th>Note</th><th>By</th></tr>
   {% for e in chart %}
     {% with f=e.vital_flags %}
     <tr>
@@ -47,14 +47,19 @@
       <td>{{ e.temperature_c|default_if_none:"" }}{% if f.temperature_c %} <strong class="vflag">{{ f.temperature_c }}</strong>{% endif %}</td>
       <td>{{ e.resp_rate|default_if_none:"" }}{% if f.resp_rate %} <strong class="vflag">{{ f.resp_rate }}</strong>{% endif %}</td>
       <td>{{ e.spo2|default_if_none:"" }}{% if f.spo2 %} <strong class="vflag">{{ f.spo2 }}</strong>{% endif %}</td>
+      <td>{% if e.on_oxygen %}O₂{% elif e.on_oxygen is False %}Air{% endif %}</td>
+      <td>{{ e.consciousness }}</td>
+      <td>{% with n=e.news2 %}{% if n %}<strong class="news2 news2-{{ n.band }}" title="NEWS2 {{ n.band }} risk">{{ n.score }}</strong>{% endif %}{% endwith %}</td>
       <td>{{ e.weight_kg|default_if_none:"" }}</td>
       <td>{{ e.note|linebreaksbr }}</td>
       <td>{{ e.recorded_by|default:"—" }}</td>
     </tr>
     {% endwith %}
-  {% empty %}<tr><td colspan="9">No entries yet.</td></tr>{% endfor %}
+  {% empty %}<tr><td colspan="12">No entries yet.</td></tr>{% endfor %}
 </table>
-{% if chart %}<p class="vflag">H / L = outside the reference range for {{ chart.0.vital_range_label }} (high / low).</p>{% endif %}
+{% if chart %}<p class="vflag">H / L = outside the reference range for {{ chart.0.vital_range_label }} (high / low).</p>
+<p>NEWS2 (adults, all seven parameters recorded): <span class="news2 news2-low-medium">amber</span> = 5–6 or any single parameter scoring 3 (urgent ward review),
+  <span class="news2 news2-high">red</span> = 7 or more (emergency response).</p>{% endif %}
 
 {% if chart_form %}
   <h3>Add chart entry</h3>

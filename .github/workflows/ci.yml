@@ -5,6 +5,14 @@ on:
     branches: [main, "feat/**", "fix/**"]
   pull_request:
 
+env:
+  DB_ENGINE: django.db.backends.postgresql
+  DB_NAME: hospitalos
+  DB_USER: hospitalos
+  DB_PASSWORD: postgres
+  DB_HOST: localhost
+  DB_PORT: 5432
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -24,13 +32,6 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-    env:
-      DB_ENGINE: django.db.backends.postgresql
-      DB_NAME: hospitalos
-      DB_USER: hospitalos
-      DB_PASSWORD: postgres
-      DB_HOST: localhost
-      DB_PORT: 5432
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -54,3 +55,68 @@ jobs:
           DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS: "1"
           DJANGO_SECURE_HSTS_PRELOAD: "1"
         run: python manage.py check --deploy --fail-level WARNING
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pip-audit
+        run: python -m pip install pip-audit==2.9.0
+      - name: Known vulnerabilities in pinned dependencies
+        run: pip-audit -r requirements.txt
+
+  browser:
+    # One patient's journey through every module in Chromium (smoke/test_journey.py).
+    # Pinned: Playwright 1.55 installs Chromium's system dependencies only for Ubuntu releases it knows.
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: hospitalos
+          POSTGRES_USER: hospitalos
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies and Chromium
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m playwright install --with-deps chromium
+      - name: Browser smoke test
+        env:
+          BROWSER_TESTS: "1"
+        run: python manage.py test smoke
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the production image
+        run: docker build --build-arg APP_RELEASE=${{ github.sha }} -t hospitalos:ci .
+      - name: Image starts and serves the health check
+        run: |
+          docker network create ci
+          docker run -d --name db --network ci -e POSTGRES_PASSWORD=pg -e POSTGRES_DB=hospitalos postgres:16
+          for i in $(seq 1 30); do docker exec db pg_isready -U postgres && break; sleep 2; done
+          docker run -d --name web --network ci -p 8000:8000 -e RUN_MIGRATIONS=1 -e DJANGO_DEBUG=0 \
+            -e DJANGO_SECRET_KEY=ci-only-secret-key-long-enough-0123456789abcdef -e DJANGO_ALLOWED_HOSTS=localhost \
+            -e DB_ENGINE=django.db.backends.postgresql -e DB_NAME=hospitalos -e DB_USER=postgres -e DB_PASSWORD=pg -e DB_HOST=db \
+            hospitalos:ci
+          for i in $(seq 1 30); do curl -fsS -H 'X-Forwarded-Proto: https' http://localhost:8000/healthz/ && exit 0; sleep 2; done
+          docker logs web
+          exit 1
