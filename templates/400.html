@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Bad request{% endblock %}
+{% block content %}
+<h1>Bad request</h1>
+<p>The request could not be understood. Go back, reload the page and try again.</p>
+<p><a href="{% url 'home' %}">Back to the start page</a></p>
+{% endblock %}

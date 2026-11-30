@@ -36,11 +36,12 @@
         {% if request.membership.role in "receptionist billing" %}· <a href="{% url 'billing_till' %}">Close till</a>{% endif %}
         {% if request.membership.role == "pharmacist" %}· <a href="{% url 'pharmacy_dispense_queue' %}">Dispense</a> · <a href="{% url 'pharmacy_ward_queue' %}">Ward medicines</a>{% endif %}
         {% if user.is_superuser %}· <a href="{% url 'audit_retention' %}">Audit retention</a>{% endif %}
-        · <a href="{% url 'choose_hospital' %}">Switch hospital</a>
+        · <a href="{% url 'choose_hospital' %}">Switch hospital</a> · <a href="{% url 'password_change' %}">Password</a>
         <form method="post" action="{% url 'logout' %}" style="display:inline">{% csrf_token %}<button>Log out</button></form>
       </span>
     {% endif %}
   </header>
+  {% for m in messages %}<p role="{% if m.level_tag == 'error' %}alert{% else %}status{% endif %}"{% if m.level_tag == 'error' %} class="errorlist"{% endif %}>{{ m }}</p>{% endfor %}
   <main>{% block content %}{% endblock %}</main>
 </body>
 </html>

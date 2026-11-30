@@ -210,6 +210,9 @@ class OnboardHospitalTests(TestCase):
         self.assertTrue(membership.user.check_password(password))
         self.assertTrue(AuditEvent.objects.filter(hospital=hospital, action="hospital.onboard", actor=None).exists())
         self.assertTrue(self.client.login(username="cityadmin", password=password))
+        self.assertRedirects(self.client.get(reverse("staff_list")), reverse("password_change"))  # temporary password
+        self.client.post(reverse("password_change"), {"old_password": password, "new_password1": "Fresh-pass-2026",
+                                                      "new_password2": "Fresh-pass-2026"})
         self.assertEqual(self.client.get(reverse("staff_list")).status_code, 200)
 
     def test_existing_user_keeps_password_and_bad_input_creates_nothing(self):

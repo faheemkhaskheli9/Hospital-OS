@@ -2,3 +2,8 @@
 Django==5.2.6
 # PostgreSQL driver for DB_ENGINE=django.db.backends.postgresql.
 psycopg[binary]==3.3.6
+# Production app server and static files (see Dockerfile).
+gunicorn==23.0.0
+whitenoise==6.9.0
+# Error tracking, only active when SENTRY_DSN is set; patient data is scrubbed (config/ops.py).
+sentry-sdk==2.35.0
