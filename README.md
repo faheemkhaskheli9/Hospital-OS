@@ -6,6 +6,7 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 - Product scope: [docs/PRD.md](docs/PRD.md)
 - Architecture and rules (tenancy, audit, MRN, money): [docs/TRD.md](docs/TRD.md)
 - Task status: [docs/TASKS.md](docs/TASKS.md)
+- v1.0 release plan: [docs/V1_PLAN.md](docs/V1_PLAN.md)
 
 ## What works today
 - Hospitals as tenants; staff belong to one or more hospitals with a role in each.
