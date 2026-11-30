@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib import admin
+from django.contrib.auth.views import LogoutView
 from django.urls import include, path
 from django.views.generic import RedirectView
 
@@ -26,7 +27,8 @@ urlpatterns = [
     path("accounts/login/", account_views.SignInView.as_view(), name="login"),
     path("accounts/password_change/", account_views.OwnPasswordChangeView.as_view(), name="password_change"),
     path("accounts/two-factor/", account_views.two_factor, name="two_factor"),
-    path("accounts/", include("django.contrib.auth.urls")),
+    # No e-mail password reset: staff often have no e-mail, so the hospital admin resets sign-in (/staff/).
+    path("accounts/logout/", LogoutView.as_view(), name="logout"),
 ]
 
 if settings.ADMIN_ENABLED:

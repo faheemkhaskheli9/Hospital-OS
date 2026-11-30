@@ -43,6 +43,7 @@ def require_perm(perm):
                 raise PermissionDenied
             return view(request, *args, **kwargs)
 
+        wrapper.required_perm = perm  # read by the permission-matrix test
         return wrapper
 
     return decorator
