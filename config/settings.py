@@ -1,4 +1,5 @@
 import os
+import warnings
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -123,6 +124,9 @@ if not DEBUG:
     SECURE_HSTS_PRELOAD = os.environ.get("DJANGO_SECURE_HSTS_PRELOAD", "0") == "1"
     if os.environ.get("DJANGO_TRUST_X_FORWARDED_PROTO", "0") == "1":
         SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+if DEBUG:  # development and tests serve static files from the apps, so an empty STATIC_ROOT is expected
+    warnings.filterwarnings("ignore", message="No directory at")
 
 # The load balancer probes /healthz/ over plain HTTP.
 SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]

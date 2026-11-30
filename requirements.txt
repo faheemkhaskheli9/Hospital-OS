@@ -1,5 +1,5 @@
 # Exact pins: every deploy installs the versions the test suite ran against.
-Django==5.2.6
+Django==5.2.19
 # PostgreSQL driver for DB_ENGINE=django.db.backends.postgresql.
 psycopg[binary]==3.3.6
 # Production app server and static files (see Dockerfile).

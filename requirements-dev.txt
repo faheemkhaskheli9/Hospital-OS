@@ -1,0 +1,4 @@
+# Development and CI tools only; never installed in the production image.
+-r requirements.txt
+playwright==1.55.0
+pip-audit==2.9.0

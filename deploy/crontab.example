@@ -1,0 +1,7 @@
+# Host crontab for a docker-compose deployment in /srv/hospitalos (times are the host's time zone).
+# Daily database dump, then copy it off the host (replace the second line with your storage tool).
+15 2 * * *  cd /srv/hospitalos && deploy/backup.sh >> /var/log/hospitalos-backup.log 2>&1
+45 2 * * *  cd /srv/hospitalos && rclone copy backups remote:hospitalos-backups >> /var/log/hospitalos-backup.log 2>&1
+# Monthly: move audit events older than AUDIT_RETENTION_DAYS to an archive file (kept in the audit-archives volume).
+30 3 1 * *  cd /srv/hospitalos && docker compose exec -T web python manage.py archive_audit_log >> /var/log/hospitalos-audit.log 2>&1
+# Monthly restore drill is manual: docs/OPERATIONS.md "Restore drill".
