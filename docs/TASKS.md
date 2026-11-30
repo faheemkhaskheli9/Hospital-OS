@@ -346,6 +346,14 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Suite: 115 tests (2 skipped on SQLite)
   - Not covered yet: other tests may assert the absence of short strings on full pages the same way (not swept; the same fix applies if one flakes)
 
+- [x] **NEWS2 early-warning score on the nursing chart** (branch `main`, 2026-11-30)
+  - Why: each out-of-range vital was flagged on its own, so a patient deteriorating on several at once did not stand out
+  - `NursingEntry.on_oxygen` (yes / no / not assessed) and `consciousness` (ACVPU, blank = not assessed), migration `ipd/0007`; both on the chart form
+  - `NursingEntry.news2`: NEWS2 (RCP 2017, SpO₂ scale 1) from respiratory rate, SpO₂, oxygen, systolic BP, pulse, consciousness and temperature; band low (0–4), low-medium (any single parameter 3), medium (5–6), high (≥ 7). Only for adults (16+ or no date of birth) and only when all seven are recorded — a partial score would read falsely low
+  - Chart gains O₂, ACVPU and NEWS2 columns; the score is amber for low-medium / medium and red for high (kept when printed), with a legend
+  - Tests (`ipd/tests.py`, +1): scores 0, 3, 5, 19 and an incomplete entry; bands; band edges for temperature, BP, pulse, RR, SpO₂; no score for a child
+  - Not covered yet: no SpO₂ scale 2 (hypercapnic patients); no alert outside the chart (bed board, header); no escalation record
+
 ## Milestone 4 — Lab
 - [x] **Test catalogue with reference ranges** (branch `feat/m1-foundation`, 2026-10-04)
   - New `lab` app: `LabTest` (hospital, code, name, sample type blood / serum / urine / stool / swab / CSF / other, unit, reference low / high, reference text, active flag). Code is stored upper-case and unique per hospital (DB constraint + case-insensitive form check)
@@ -659,7 +667,7 @@ All PRD milestones are done. Next work, ranked by patient-safety and daily-use v
 30. [x] **Deflake the bed-board test** — bed labels asserted with their `<strong>` markup, which a CSRF token cannot contain (Milestone 3, test-only, 2026-10-06)
 31. [x] **Amended lab result seen by the ordering doctor** — an amended result shows "amended" for good with no acknowledgement; list unread amendments to the ordering / attending doctor like critical results, acknowledged and audited (Milestone 4 gap, added 2026-10-06)
 32. [x] **Name spelling variants in the duplicate-patient check** — `Muhammad` / `Mohammad` / `Muhammed` and initials slip past the exact name + DOB match, so a returning patient gets a second record with an empty allergy list; fold common spellings before comparing (Milestone 1 gap, added 2026-10-06)
-33. [ ] **Early-warning score on the nursing chart** — combine the flagged vitals into a NEWS2 score per entry (adults only) with an amber / red band, so a deteriorating inpatient shows as one number (Milestone 3 gap, added 2026-10-06)
+33. [x] **Early-warning score on the nursing chart** — combine the flagged vitals into a NEWS2 score per entry (adults only) with an amber / red band, so a deteriorating inpatient shows as one number (Milestone 3 gap, added 2026-10-06)
 34. [ ] **Change detail on the remaining setup edits** — pass `AuditEvent.form_changes(form)` for service add/retire, OPD setup, ward toggles, lab test and medicine catalogue edits (Milestone 1 follow-up to 23, added 2026-10-06)
 
 Order of work from 2026-10-06 (patient safety, then money, then planning): 11, 12, 17, 15, 13, 16, 10, 14, 18, 19, 20, 21, 26, 22, 30, 23, 27 (done); then 31, 32, 24, 25, 28, 33, 29, 34; 8 waits for a retention period from the owner. Next up: 31.
