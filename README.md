@@ -7,6 +7,7 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
 - Architecture and rules (tenancy, audit, MRN, money): [docs/TRD.md](docs/TRD.md)
 - Task status: [docs/TASKS.md](docs/TASKS.md)
 - v1.0 release plan: [docs/V1_PLAN.md](docs/V1_PLAN.md)
+- Role guides for training: [docs/guides/](docs/guides/README.md)
 
 ## What works today
 - Hospitals as tenants; staff belong to one or more hospitals with a role in each.
