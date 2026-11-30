@@ -1,4 +1,5 @@
 import csv
+from bisect import bisect_right
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
@@ -470,6 +471,8 @@ def reports(request):
         d = first + timedelta(days=i)
         days[d] = {"day": d, "admitted": 0, "discharged": 0, "died": 0, "census": 0, "visits": 0,
                    "revenue": {s: Decimal(0) for s in Charge.Source.values}, "collected": Decimal(0)}
+    day_list = list(days)
+    day_ends = [midnight(d + timedelta(days=1)) for d in day_list]
     stays = Admission.objects.filter(hospital=hospital, admitted_at__lt=end).exclude(discharged_at__lt=start).values_list(
         "admitted_at", "discharged_at", "outcome")
     lengths = []
@@ -480,18 +483,23 @@ def reports(request):
             row["discharged"] += 1
             row["died"] += outcome == Admission.Outcome.DIED
             lengths.append(max(1, (timezone.localdate(discharged_at) - timezone.localdate(admitted_at)).days))
-        for d, row in days.items():
-            if admitted_at < midnight(d + timedelta(days=1)) and not (discharged_at and discharged_at < midnight(d + timedelta(days=1))):
-                row["census"] += 1
+        # in the census of every day whose closing midnight is after admission and not after discharge
+        for i in range(bisect_right(day_ends, admitted_at), bisect_right(day_ends, discharged_at) if discharged_at else len(day_ends)):
+            days[day_list[i]]["census"] += 1
     by_department = {}
     for day, department in (Visit.objects.filter(hospital=hospital, date__range=(first, last)).exclude(status=Visit.Status.CANCELLED)
                             .values_list("date", "schedule__department__name")):
         days[day]["visits"] += 1
         by_department[department] = by_department.get(department, 0) + 1
-    for c in Charge.objects.filter(hospital=hospital, created_at__gte=start, created_at__lt=end, cancelled_at__isnull=True):
-        days[timezone.localdate(c.created_at)]["revenue"][c.source] += c.amount
-    for p in Payment.objects.filter(hospital=hospital, received_at__gte=start, received_at__lt=end):
-        days[timezone.localdate(p.received_at)]["collected"] += p.signed
+    # plain tuples, not model instances: a 92-day range can hold hundreds of thousands of charges
+    for created_at, source, quantity, unit_price in Charge.objects.filter(
+            hospital=hospital, created_at__gte=start, created_at__lt=end, cancelled_at__isnull=True,
+    ).values_list("created_at", "source", "quantity", "unit_price").iterator(chunk_size=5000):
+        amount = quantity * unit_price
+        days[timezone.localdate(created_at)]["revenue"][source] += -amount if source == Charge.Source.DISCOUNT else amount
+    for received_at, kind, amount in Payment.objects.filter(hospital=hospital, received_at__gte=start, received_at__lt=end).values_list(
+            "received_at", "kind", "amount").iterator(chunk_size=5000):
+        days[timezone.localdate(received_at)]["collected"] += -amount if kind == Payment.Kind.REFUND else amount
 
     rows = list(days.values())
     for row in rows:

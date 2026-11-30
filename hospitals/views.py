@@ -12,8 +12,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import CharField, Count, Q
-from django.db.models.functions import Cast
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.http import FileResponse, Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -46,11 +45,15 @@ PATIENT_LINKS = {
 
 
 def patient_events(patient):
-    """Q for audit events on any record of `patient`; one SQL subquery per object type."""
-    q = Q()
+    """Q for audit events on any record of `patient`. The record ids are read first (a patient has few), so
+    the audit query is a list of (object_type, object_id) lookups the (hospital, object_type, object_id)
+    index answers directly, instead of one correlated subquery per type over the whole log."""
+    q = Q(pk__in=[])
     for label, paths in PATIENT_LINKS.items():
         owned = apps.get_model(label).objects.filter(reduce(or_, (Q(**{p: patient.pk}) for p in paths)))
-        q |= Q(object_type=label, object_id__in=owned.annotate(key=Cast("pk", CharField())).values("key"))
+        ids = [str(pk) for pk in owned.values_list("pk", flat=True)]
+        if ids:
+            q |= Q(object_type=label, object_id__in=ids)
     return q
 
 

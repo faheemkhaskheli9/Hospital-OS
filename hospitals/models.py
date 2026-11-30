@@ -92,6 +92,11 @@ class AuditEvent(models.Model):
 
     class Meta:
         ordering = ["-at"]
+        indexes = [
+            # the audit viewer: one hospital newest first, and "every event on this patient's records"
+            models.Index(fields=["hospital", "-at"], name="audit_hospital_at"),
+            models.Index(fields=["hospital", "object_type", "object_id"], name="audit_hospital_object"),
+        ]
 
     def save(self, *args, **kwargs):
         if self.pk is not None:
