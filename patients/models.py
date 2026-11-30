@@ -19,6 +19,49 @@ def normalize_phone(value):
     return digits
 
 
+TITLES = {"mr", "mrs", "ms", "miss", "dr", "master", "baby"}
+MUHAMMAD = {"muhammad", "mohammad", "mohammed", "muhammed", "mohamed", "mohamad", "muhamad", "mohd", "muhd", "md", "mhd"}
+VOWELS = "aeiouy"
+
+
+def name_tokens(name, drop_muhammad=True):
+    """Comparison form of a name: lower case, letters only, titles and the Muhammad prefix dropped, each word
+    folded to a sound skeleton (q→k, ph→f, a trailing h after a vowel dropped, every run of vowels → "a",
+    doubled letters once), so Mohammed Ahmed and Muhammad Ahmad compare equal. Each word comes back as
+    (skeleton, first letter as typed); a one-letter word is an initial."""
+    words = ["".join(c for c in w if c.isalpha()) for w in name.lower().replace(".", " ").replace("-", " ").split()]
+    words = [w for w in words if w and w not in TITLES]
+    words = ["muhammad" if w in MUHAMMAD else w for w in words]
+    if drop_muhammad:
+        words = [w for w in words if w != "muhammad"] or words  # "Muhammad" alone stays
+    folded = []
+    for w in words:
+        if len(w) == 1:
+            folded.append((w, w))
+            continue
+        first = w[0]
+        w = w.replace("ph", "f").replace("q", "k")
+        if len(w) > 2 and w.endswith("h") and w[-2] in VOWELS:
+            w = w[:-1]
+        out = "a" if w[0] in "aeiou" else w[0]  # a leading y stays a consonant (Yasir)
+        for c in w[1:]:
+            c = "a" if c in VOWELS else c
+            if c != out[-1]:
+                out += c
+        folded.append((out, first))
+    return folded
+
+
+def names_match(a, b):
+    """Same number of words, each pair equal in `name_tokens` form or an initial matching the other word;
+    tried with the Muhammad prefix dropped and kept (so "M. Ali" matches "Muhammad Ali")."""
+    for drop in (True, False):
+        x, y = name_tokens(a, drop), name_tokens(b, drop)
+        if x and len(x) == len(y) and all(p == q or (min(len(p), len(q)) == 1 and pf == qf) for (p, pf), (q, qf) in zip(x, y)):
+            return True
+    return False
+
+
 class Patient(models.Model):
     class Sex(models.TextChoices):
         MALE = "M", "Male"

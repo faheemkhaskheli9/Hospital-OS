@@ -116,6 +116,25 @@ class FoundationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertNotContains(self.client.get(response.url), "B-000001")
 
+    def test_name_spelling_variants_and_initials_match(self):
+        from .models import names_match
+        same = [("Muhammad Ahmed Khan", "Mohammad Ahmad Khan"), ("Muhammed Ali", "Ali"), ("Ayesha Bibi", "Aisha Bibi"),
+                ("Fatimah Noor", "Fatima Nur"), ("M. Ali Khan", "Muhammad Ali Khan"), ("A. Khan", "Ali Khan"),
+                ("Qasim Raza", "Kasim Raza"), ("Mr Usman", "Osman"),
+                ("Syed Hussain Shah", "syed husain shah"), ("Yousaf", "Yusuf")]
+        for a, b in same:
+            self.assertTrue(names_match(a, b), (a, b))
+        for a, b in [("Ali Khan", "Ali"), ("Ali Khan", "Bilal Khan"), ("A. Khan", "Usman Khan"), ("Sana", "Sara"), ("", "")]:
+            self.assertFalse(names_match(a, b), (a, b))
+        Patient.objects.create(hospital=self.a, mrn="A-000009", full_name="Muhammad Ahmed", sex="M", date_of_birth="1990-01-01")
+        Patient.objects.create(hospital=self.a, mrn="A-000010", full_name="Bilal Ahmed", sex="M", date_of_birth="1990-01-01")
+        self.client.force_login(self.reception)
+        response = self.client.post(reverse("patient_register"), {"full_name": "Mohd Ahmad", "sex": "M", "date_of_birth": "1990-01-01"})
+        self.assertContains(response, "A-000009")
+        self.assertNotContains(response, "A-000010")
+        other_day = self.client.post(reverse("patient_register"), {"full_name": "Mohd Ahmad", "sex": "M", "date_of_birth": "1990-01-02"})
+        self.assertEqual(other_day.status_code, 302)
+
     def test_phone_formats_are_normalised_for_duplicates_and_search(self):
         for raw in ["0300-1234567", "+92 300 1234567", "0092-300-1234567", "300 1234567", "(0300) 123 4567"]:
             self.assertEqual(normalize_phone(raw), "03001234567", raw)

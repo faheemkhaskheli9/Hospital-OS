@@ -160,6 +160,13 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Tests (no new method): `hospitals/tests.py` settings test checks the exact detail and that `/audit/` shows it (this caught the pagination bug); the staff test checks both role and deactivation details; `billing/tests.py` tariff test checks the from/to price; `ipd/tests.py` attending test checks "doctor: doc → doc2". Suite: 115 tests (2 skipped on SQLite)
   - Not covered yet: other edits still record no detail (service add/retire, OPD setup, ward toggles, lab test and medicine catalogue edits) — pass `AuditEvent.form_changes(form)` where a form exists; usernames in a detail are a snapshot (a later rename does not follow); the detail is free text, not structured, so it cannot be filtered on
 
+- [x] **Name spelling variants in the duplicate-patient check** (branch `main`, 2026-11-30)
+  - Why: the name + DOB match was exact, so `Muhammad` / `Mohammad`, `Ayesha` / `Aisha` or `M. Ali` slipped past and a returning patient got a second record with an empty allergy list
+  - `patients.models.names_match` (no model or migration change): words lower-cased, letters only, titles (Mr, Mrs, Dr, …) dropped, Muhammad spellings (incl. Mohd, Md) treated as one word and also tried dropped; each word folded to a skeleton (q→k, ph→f, trailing h after a vowel dropped, every vowel run → a, doubled letters once). Same number of words, each pair equal or an initial matching the other word's first letter as typed
+  - `possible_duplicates`: phone / CNIC as before, plus every patient born the same day whose name `names_match`es (compared in Python: one birthday's patients are few); at most 10
+  - Tests (`patients/tests.py`, +1): 10 matching pairs, 5 non-matching (incl. `A. Khan` vs `Usman Khan`, `Sana` vs `Sara`), registration warns on `Mohd Ahmad` for `Muhammad Ahmed` with the same DOB only
+  - Not covered yet: no match without a DOB on both records; reordered names (`Ali Muhammad` / `Muhammad Ali` after the prefix) and dropped surnames do not match; Urdu-script names are not folded
+
 ## Milestone 2 — OPD
 - [x] **Departments and doctor schedules** (branch `feat/m1-foundation`, 2026-10-03)
   - New `opd` app: `Department` (hospital, name unique per hospital, active flag) and `DoctorSchedule` (hospital, doctor = the doctor's `Membership`, department, weekday 0=Mon…6=Sun, start/end time, slot length default 15 min; DB check `end_time > start_time`)
@@ -651,7 +658,7 @@ All PRD milestones are done. Next work, ranked by patient-safety and daily-use v
 29. [ ] **OPD waiting-time report** — per day, department and doctor: median and longest wait from booking (walk-ins) or sitting start (appointments) to `called_at`, with CSV like the census report (Milestone 7 gap, added 2026-10-06)
 30. [x] **Deflake the bed-board test** — bed labels asserted with their `<strong>` markup, which a CSRF token cannot contain (Milestone 3, test-only, 2026-10-06)
 31. [x] **Amended lab result seen by the ordering doctor** — an amended result shows "amended" for good with no acknowledgement; list unread amendments to the ordering / attending doctor like critical results, acknowledged and audited (Milestone 4 gap, added 2026-10-06)
-32. [ ] **Name spelling variants in the duplicate-patient check** — `Muhammad` / `Mohammad` / `Muhammed` and initials slip past the exact name + DOB match, so a returning patient gets a second record with an empty allergy list; fold common spellings before comparing (Milestone 1 gap, added 2026-10-06)
+32. [x] **Name spelling variants in the duplicate-patient check** — `Muhammad` / `Mohammad` / `Muhammed` and initials slip past the exact name + DOB match, so a returning patient gets a second record with an empty allergy list; fold common spellings before comparing (Milestone 1 gap, added 2026-10-06)
 33. [ ] **Early-warning score on the nursing chart** — combine the flagged vitals into a NEWS2 score per entry (adults only) with an amber / red band, so a deteriorating inpatient shows as one number (Milestone 3 gap, added 2026-10-06)
 34. [ ] **Change detail on the remaining setup edits** — pass `AuditEvent.form_changes(form)` for service add/retire, OPD setup, ward toggles, lab test and medicine catalogue edits (Milestone 1 follow-up to 23, added 2026-10-06)
 

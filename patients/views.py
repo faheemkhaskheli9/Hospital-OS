@@ -13,7 +13,7 @@ from hospitals.permissions import has_perm, require_perm
 from opd.models import DoctorLeave
 
 from .forms import AllergyForm, PatientForm
-from .models import Allergy, Patient, normalize_phone
+from .models import Allergy, Patient, names_match, normalize_phone
 
 PHONE_LIKE = re.compile(r"^\+?[\d\s()-]{7,}$")
 
@@ -34,20 +34,27 @@ def patient_list(request):
     })
 
 
-def possible_duplicates(hospital, data):
-    """Patients in this hospital sharing name + DOB, phone, or CNIC with `data`."""
+def possible_duplicates(hospital, data, limit=10):
+    """Patients in this hospital sharing phone or CNIC with `data`, or born the same day with a name that
+    matches allowing for spelling variants and initials (`names_match`: Mohammad / Muhammad, M. Ali)."""
     # phone is stored normalised (PatientForm.clean_phone, migration 0004), so exact match covers its formats
-    # ponytail: name is exact (case-insensitive); spelling variants slip past, add fuzzy matching if they bite
+    patients = Patient.objects.filter(hospital=hospital)
+    found = {}
     match = Q()
-    if data.get("date_of_birth"):
-        match |= Q(full_name__iexact=data["full_name"].strip(), date_of_birth=data["date_of_birth"])
     if data.get("phone"):
         match |= Q(phone=data["phone"])
     if data.get("cnic"):
         match |= Q(cnic=data["cnic"])
-    if not match:
-        return []
-    return list(Patient.objects.filter(hospital=hospital).filter(match)[:10])
+    if match:
+        found.update((p.pk, p) for p in patients.filter(match)[:limit])
+    if data.get("date_of_birth"):
+        # one birthday's patients are few (even the common 1 January), so names are compared in Python
+        for p in patients.filter(date_of_birth=data["date_of_birth"]).iterator():
+            if len(found) >= limit:
+                break
+            if names_match(p.full_name, data["full_name"]):
+                found.setdefault(p.pk, p)
+    return list(found.values())[:limit]
 
 
 @require_perm("patient.register")
