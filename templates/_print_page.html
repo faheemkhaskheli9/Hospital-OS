@@ -1,0 +1,18 @@
+{% comment %}Page setup for printable documents. A4 by default; ?paper=80mm for an 80 mm thermal receipt printer
+(only where the document offers it). Included inside <head> after the page's own styles.{% endcomment %}
+{% if request.GET.paper == "80mm" %}
+<style>
+  @page { size: 80mm 297mm; margin: 3mm; }  /* roll paper: the printer driver cuts after the content */
+  body { max-width: 74mm !important; margin: 0 auto !important; padding: 0 !important; font-size: 11px; }
+  h1 { font-size: 14px; } h2 { font-size: 12px; }
+  table { font-size: 11px; } th, td { padding: 2px 3px !important; }
+  th { font-size: 10px; hyphens: auto; }
+  td { overflow-wrap: break-word; }
+</style>
+{% else %}
+<style>@page { size: A4; margin: 12mm; }</style>
+{% endif %}
+<style>
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  @media print { tr, li { break-inside: avoid; } }
+</style>

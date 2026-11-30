@@ -1,0 +1,2 @@
+{% comment %}"Print on" choice for documents that fit a receipt printer.{% endcomment %}
+<span class="no-print">Paper: {% if request.GET.paper == "80mm" %}<a href="?">A4</a> · <strong>80 mm</strong>{% else %}<strong>A4</strong> · <a href="?paper=80mm">80 mm receipt printer</a>{% endif %}</span>

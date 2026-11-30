@@ -252,6 +252,9 @@ class BillingTests(TestCase):
         page = self.client.get(url)
         for text in ("Payment receipt #1", "Pat One", "A-1", "Card", "Part payment", "600.00", "Balance due: PKR 900"):
             self.assertContains(page, text)
+        self.assertContains(page, "size: A4")
+        self.assertContains(page, '<a href="?paper=80mm">80 mm receipt printer</a>', html=True)
+        self.assertContains(self.client.get(url + "?paper=80mm"), "size: 80mm 297mm")
         self.assertTrue(AuditEvent.objects.filter(action="billing.receipt.view", object_id=str(payment.pk)).exists())
         self.client.force_login(self.doc.user)
         self.assertEqual(self.client.get(url).status_code, 403)

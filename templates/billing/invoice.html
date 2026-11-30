@@ -10,6 +10,7 @@
     .muted { color: #666; }
     @media print { .no-print { display: none; } }
   </style>
+  {% include "_print_page.html" %}
 </head>
 <body>
   <h1>{{ request.hospital.name }} · Invoice #{{ invoice.number }}{% if credit_note %} · <span style="color:#b00020">VOID</span>{% endif %}</h1>
@@ -53,6 +54,6 @@
   </table>
   <p><strong>{% if balance < 0 %}Owed to patient: {{ request.hospital.currency }} {{ credit }}{% else %}Balance due: {{ request.hospital.currency }} {{ balance }}{% endif %}</strong>
     <span class="muted">(whole {% if invoice.visit %}visit{% else %}stay{% endif %}, as of printing)</span></p>
-  <p class="no-print"><button onclick="window.print()">Print</button> · <a href="{% if invoice.visit %}{% url 'billing_account' 'visit' owner.pk %}{% else %}{% url 'billing_account' 'admission' owner.pk %}{% endif %}">Back to bill</a></p>
+  <p class="no-print"><button onclick="window.print()">Print</button> {% include "_paper_links.html" %} · <a href="{% if invoice.visit %}{% url 'billing_account' 'visit' owner.pk %}{% else %}{% url 'billing_account' 'admission' owner.pk %}{% endif %}">Back to bill</a></p>
 </body>
 </html>

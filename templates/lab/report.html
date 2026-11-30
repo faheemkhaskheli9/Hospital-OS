@@ -11,6 +11,7 @@
     .muted { color: #666; }
     @media print { .no-print { display: none; } }
   </style>
+  {% include "_print_page.html" %}
 </head>
 <body>
   <h1>{{ request.hospital.name }} · Laboratory report</h1>

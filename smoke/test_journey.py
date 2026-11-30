@@ -151,3 +151,34 @@ class PatientJourneyTests(StaticLiveServerTestCase):
         self.assertEqual(invoice.total, Decimal("1915.00"))
         self.assertEqual(Payment.objects.get(visit=visit).amount, Decimal("1915.00"))
         expect(page.locator("body")).to_contain_text("1915.00")  # the invoice page
+
+        # Printouts fit their paper: A4 for all, 80 mm for the documents a receipt printer takes.
+        payment = Payment.objects.get(visit=visit)
+        documents = [("billing", f"/billing/payments/{payment.pk}/receipt/", True), ("billing", f"/billing/invoices/{invoice.pk}/", True),
+                     ("doctor", f"/opd/prescriptions/{prescription.pk}/", True), ("doctor", f"/lab/orders/{item.order_id}/", False)]
+        for role, path, thermal in documents:
+            self.sign_in_as(role)
+            for paper, width_mm in [("", 210), ("80mm", 80)] if thermal else [("", 210)]:
+                self.check_print(path + (f"?paper={paper}" if paper else ""), width_mm)
+
+    def check_print(self, path, width_mm):
+        """In print media, at the paper's printable width, nothing overflows sideways, and the PDF page has the
+        paper's width (from the page's own @page size)."""
+        page = self.page
+        margins_mm = 24 if width_mm == 210 else 6
+        page.set_viewport_size({"width": round((width_mm - margins_mm) / 25.4 * 96), "height": 800})
+        page.emulate_media(media="print")
+        self.go(path)
+        overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        self.assertLessEqual(overflow, 1, f"{path} overflows the paper by {overflow}px")
+        self.assertEqual(page.locator(".no-print:visible").count(), 0, path)
+        pdf = page.pdf(prefer_css_page_size=True)
+        import re
+        box = re.search(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)
+        self.assertAlmostEqual(float(box.group(1)) / 72 * 25.4, width_mm, delta=1, msg=path)
+        if os.environ.get("PRINT_SAMPLES_DIR"):
+            name = path.strip("/").replace("/", "-").replace("?paper=", "-")
+            with open(os.path.join(os.environ["PRINT_SAMPLES_DIR"], f"{name}.pdf"), "wb") as f:
+                f.write(pdf)
+        page.emulate_media(media="screen")
+        page.set_viewport_size({"width": 1280, "height": 800})
