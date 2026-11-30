@@ -709,7 +709,7 @@ Tracks [V1_PLAN.md](V1_PLAN.md). Phase 1 tasks are recorded in their milestones 
   - `dependencies` job: `pip-audit -r requirements.txt` — it found 32 known issues in Django 5.2.6, so Django is now 5.2.19 (no code change needed)
   - `browser` job: `smoke/test_journey.py` (Playwright, skipped unless `BROWSER_TESTS=1`): reception registers and books, the doctor calls in, records, prescribes (recording NKDA) and orders HB, nurse collects, lab receives and reports 12.1 (L), pharmacy dispenses 6 tablets, reception admits, billing takes 1915.00 and issues the 1915.00 invoice. Passes locally against Chromium
   - `image` job: builds the image, starts it against PostgreSQL 16 and waits for `/healthz/`
-  - Tests (`accounts/tests.py`, +11): lockout per username and per address, window expiry, admin login redirect; 2FA setup, verify, replay refused, drift window, off-site `next`, sign-out after wrong codes; RFC vector; admin reset and its refusals; forced change; operator command; admin site superusers only; health check, request id, pending migration and database failure; error pages; Sentry scrubbing. Suite: 131 tests (3 skipped without PostgreSQL / browser)
+  - Tests (`accounts/tests.py`, +11): lockout per username and per address, window expiry, admin login redirect; 2FA setup, verify, replay refused, drift window, off-site `next`, sign-out after wrong codes; RFC vector; admin reset and its refusals; forced change; operator command; admin site superusers only; health check, request id, pending migration and database failure; error pages; Sentry scrubbing. Suite then: 132 tests; at the end of v1 work: 142 (4 skipped on SQLite without a browser)
   - Not covered yet: no recovery codes for a lost phone (the admin or operator resets); no WebAuthn; lockout state lives in the database (fine for one host, move to a cache with several); the image job does not run the browser test against the built image
 
 ### Phase 3 — Pilot readiness
@@ -730,3 +730,11 @@ Tracks [V1_PLAN.md](V1_PLAN.md). Phase 1 tasks are recorded in their milestones 
   - Removed Django's e-mail password-reset pages (no e-mail is configured; resets go through the admin)
   - Full suite also run on PostgreSQL 16 locally: all pass
   - Not covered yet: no external penetration test; the matrix uses missing ids, so per-object rules (sitting doctor, attending doctor) are covered by the module tests, not here
+
+### Phase 4 — Pilot and release
+- [x] **Runbook and tooling** (branch `main`, 2026-11-30)
+  - `docs/GO_LIVE.md`: staging checklist, UAT per role on the training hospital, owner sign-off, production set-up (onboard, import, staff), go-live day, two weeks of hypercare, issue log
+  - `manage.py daily_check [--backup-dir] [--hours]`: newest dump's age (> 26 h is a problem), sign-ins / failures / lockouts, and per hospital the audit activity, critical results unacknowledged > 1 h, amended results unread > 24 h, till differences awaiting sign-off; exits 1 when something needs action. The compose web service mounts `./backups` read-only for it. Test (`hospitals/tests.py`, +1)
+  - `CHANGELOG.md` at `1.0.0-rc.1`; README, PRD and V1_PLAN updated
+- [ ] **Staging UAT, pilot go-live and hypercare** — needs the owner: hosting decision, pilot hospital, retention periods, 2FA roles, printers (V1_PLAN "Decisions needed"); follow GO_LIVE.md
+- [ ] **Tag `v1.0.0`** — after hypercare meets the V1_PLAN exit criteria

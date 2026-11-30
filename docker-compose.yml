@@ -44,6 +44,7 @@ services:
       SENTRY_DSN: ${SENTRY_DSN:-}
     volumes:
       - audit-archives:/var/lib/hospitalos/audit-archives
+      - ./backups:/backups:ro  # read by `manage.py daily_check --backup-dir /backups`
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen(urllib.request.Request('http://localhost:8000/healthz/', headers={'X-Forwarded-Proto': 'https'}))"]
       interval: 30s

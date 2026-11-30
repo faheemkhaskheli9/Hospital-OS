@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 from datetime import timedelta
 from importlib import import_module
 from io import StringIO
@@ -475,3 +476,34 @@ class SeedDemoTests(TestCase):
         self.assertContains(self.client.get(reverse("patient_list")), "DEMO-000001")
         with self.assertRaises(CommandError):
             call_command("seed_demo", "DEMO", stdout=StringIO())
+
+
+class DailyCheckTests(TestCase):
+    def test_reports_backup_age_and_open_items(self):
+        from decimal import Decimal
+
+        from billing.models import TillClose
+
+        a = Hospital.objects.create(name="Alpha", mrn_prefix="A")
+        with TemporaryDirectory() as backups:
+            out = StringIO()
+            with self.assertRaises(SystemExit):  # no dump yet
+                call_command("daily_check", "--backup-dir", backups, stdout=out)
+            self.assertIn("no backup in", out.getvalue())
+            Path(backups, "hospitalos-2026-11-30-0215.dump").write_bytes(b"x" * 2048)
+            out = StringIO()
+            call_command("daily_check", "--backup-dir", backups, stdout=out)
+            self.assertIn("Nothing needs action", out.getvalue())
+            self.assertIn("Alpha (A)", out.getvalue())
+            TillClose.objects.create(hospital=a, closed_at=timezone.now(), expected=Decimal("100"), counted=Decimal("90"),
+                                     reason="short", needs_signoff=True)
+            out = StringIO()
+            with self.assertRaises(SystemExit):
+                call_command("daily_check", "--backup-dir", backups, stdout=out)
+            self.assertIn("A: 1 till differences awaiting sign-off", out.getvalue())
+            old = time.time() - 30 * 3600
+            os.utime(Path(backups, "hospitalos-2026-11-30-0215.dump"), (old, old))
+            out = StringIO()
+            with self.assertRaises(SystemExit):
+                call_command("daily_check", "--backup-dir", backups, stdout=out)
+            self.assertIn("newest backup is 30 hours old", out.getvalue())

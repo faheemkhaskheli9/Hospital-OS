@@ -89,6 +89,16 @@ billing, with each hospital's data isolated. Built with Django and PostgreSQL.
   occupancy and average length of stay, OPD visits per department, and revenue
   by source next to the money collected, and downloads the same figures as CSV.
 
+- Sign-in security: throttled sign-in, two-step sign-in (authenticator app) for admins in production,
+  forced change of temporary passwords, and "Reset sign-in" for admins on `/staff/`.
+- Clinical safety additions: doctors see and mark read lab results the lab amended; the duplicate check
+  matches spelling variants of names; the nursing chart shows a NEWS2 score with amber/red bands.
+- Tills start from an opening float, and large differences wait for a supervisor's sign-off.
+- Receipts, invoices and prescriptions print on A4 or an 80 mm receipt printer.
+- Go-live tools: `import_patients` (legacy records, dry run first), `seed_demo` (training hospital),
+  `daily_check` (morning check), role guides in [docs/guides/](docs/guides/README.md), and the pilot
+  runbook [docs/GO_LIVE.md](docs/GO_LIVE.md).
+
 ## Run locally
 ```bash
 python -m venv .venv
