@@ -6,9 +6,10 @@ safety gaps still open, makes the app deployable and operable, and proves it
 with a pilot.
 
 ## Status (2026-11-30)
-Phases 1–3 are done and Phase 4's tooling is ready (`1.0.0-rc.1`, see [CHANGELOG](../CHANGELOG.md) and
-[TASKS.md](TASKS.md) "v1.0 release"). What remains needs the owner: the decisions below, staging UAT, the
-pilot go-live and two weeks of hypercare, run with [GO_LIVE.md](GO_LIVE.md); then tag `v1.0.0`.
+Phases 1–3 are done, Phase 4's tooling is ready, CI is green, and `v1.0.0` is tagged (see
+[CHANGELOG](../CHANGELOG.md) and [TASKS.md](TASKS.md) "v1.0 release"). The owner chose to tag before the
+pilot, so the pilot exit criterion is moved after the release: the decisions below, staging UAT, the pilot
+go-live and two weeks of hypercare still run with [GO_LIVE.md](GO_LIVE.md), and their fixes ship as 1.0.x.
 
 ## Exit criteria
 - Every task in "Must have" below is `[x]` in [TASKS.md](TASKS.md).
@@ -17,7 +18,7 @@ pilot go-live and two weeks of hypercare, run with [GO_LIVE.md](GO_LIVE.md); the
 - Production deploy is one documented command; backup restore drill passed.
 - CI green: checks, migrations, tests on PostgreSQL, `check --deploy`,
   dependency scan, browser smoke test.
-- `v1.0.0` tagged with a CHANGELOG.
+- `v1.0.0` tagged with a CHANGELOG. (Done 2026-11-30, before the pilot, by the owner's decision.)
 
 ## Phase 1 — Clinical and money gaps (must have) ✅
 From the improvement plan in TASKS.md, patient-safety first.
