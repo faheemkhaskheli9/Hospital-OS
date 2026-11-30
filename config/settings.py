@@ -1,4 +1,5 @@
 import os
+import sys
 import warnings
 from pathlib import Path
 
@@ -138,7 +139,8 @@ LOGGING = {
     "filters": {"request_id": {"()": "config.ops.RequestIdFilter"}},
     "formatters": {"line": {"format": "%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s"}},
     "handlers": {"console": {"class": "logging.StreamHandler", "filters": ["request_id"], "formatter": "line"}},
-    "root": {"handlers": ["console"], "level": os.environ.get("DJANGO_LOG_LEVEL", "INFO")},
+    # quiet under `manage.py test`, whose 403/404 checks would otherwise fill the output
+    "root": {"handlers": ["console"], "level": os.environ.get("DJANGO_LOG_LEVEL", "CRITICAL" if sys.argv[1:2] == ["test"] else "INFO")},
     "loggers": {"django.db.backends": {"level": "WARNING"}},
 }
 
