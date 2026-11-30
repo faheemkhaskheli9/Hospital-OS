@@ -25,6 +25,7 @@
         {% if request.membership.role == "doctor" %}· <a href="{% url 'opd_my_leave' %}">My leave</a>{% endif %}
         {% if request.membership.role in "nurse lab_tech" %}· <a href="{% url 'lab_worklist' %}">Lab worklist</a>{% endif %}
         {% if show_critical %}· <a href="{% url 'lab_critical' %}"{% if critical_count %} style="color:#b00020;font-weight:bold"{% endif %}>Critical results{% if critical_count %} ({{ critical_count }}){% endif %}</a>{% endif %}
+        {% if show_amended %}· <a href="{% url 'lab_amended' %}"{% if amended_count %} style="color:#b00020;font-weight:bold"{% endif %}>Amended results{% if amended_count %} ({{ amended_count }}){% endif %}</a>{% endif %}
         {% if show_allergy_review %}· <a href="{% url 'allergy_review' %}"{% if allergy_review_count %} style="color:#b00020;font-weight:bold"{% endif %}>Allergy review{% if allergy_review_count %} ({{ allergy_review_count }}){% endif %}</a>{% endif %}
         {% if request.membership.role in "admin pharmacist" %}· <a href="{% url 'pharmacy_medicines' %}">Pharmacy</a>{% endif %}
         {% if request.membership.role in "admin billing" %}· <a href="{% url 'billing_cash_report' %}">Cash report</a> · <a href="{% url 'billing_reports' %}">Reports</a>{% endif %}

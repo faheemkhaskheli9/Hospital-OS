@@ -46,6 +46,7 @@ TEMPLATES = [{
         "django.contrib.auth.context_processors.auth",
         "django.contrib.messages.context_processors.messages",
         "lab.context_processors.critical_results",
+        "lab.context_processors.amended_results",
         "ipd.context_processors.allergy_review",
     ]},
 }]

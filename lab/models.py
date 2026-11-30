@@ -197,12 +197,16 @@ class LabResultAmendment(models.Model):
     reason = models.CharField(max_length=200)
     amended_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     amended_at = models.DateTimeField(auto_now_add=True)
+    # the ordering or attending doctor who has read the corrected result (see /lab/amended/)
+    seen_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    seen_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["pk"]
 
     def save(self, *args, **kwargs):
-        if self.pk is not None:
+        fields = kwargs.get("update_fields")
+        if self.pk is not None and not (fields and set(fields) <= {"seen_by", "seen_at"}):
             raise ValueError("Result amendments cannot be edited.")
         super().save(*args, **kwargs)
 
@@ -214,3 +218,11 @@ class LabResultAmendment(models.Model):
         """The replaced result, formatted like `LabOrderItem.result`."""
         item = self.item
         return LabOrderItem(result_value=self.previous_value, result_text=self.previous_text, unit=item.unit).result
+
+
+def unseen_amendments_for(hospital, user):
+    """Amendments not yet read, on orders this user placed or on stays they attend now."""
+    return LabResultAmendment.objects.filter(
+        Q(item__order__ordered_by=user) | Q(item__order__admission__doctor__user=user),
+        seen_at__isnull=True, item__order__hospital=hospital,
+    )

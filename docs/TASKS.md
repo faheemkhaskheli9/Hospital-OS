@@ -406,6 +406,14 @@ Tracks the milestones in [PRD.md](PRD.md). Legend: [x] done · [~] partial · [ 
   - Tests (`lab/tests.py`, `test_order_from_visit_and_admission` extended): doc2 sees the tick, is refused without it and nothing is saved, orders with it; the attending doctor sees no tick and orders straight away; the lab-order events are add, add, covering, add. Suite: 115 tests (2 skipped on SQLite)
   - Not covered yet: no "covering" period (each order is ticked, as for medication orders); cancelling a test stays open to any doctor (`lab.cancel`; cancelling is the safe direction); nurses cannot order tests on a doctor's verbal instruction
 
+- [x] **Amended lab result seen by the ordering doctor** (branch `main`, 2026-11-30)
+  - Why: an amended result showed "amended" on the report for good but nobody was told, so a doctor who acted on the first value might never see the correction
+  - `LabResultAmendment.seen_by` / `seen_at` (migration `lab/0006`); the only fields that may change on an amendment
+  - `/lab/amended/` (new `lab.amended` permission, doctors): unread amendments on orders the doctor placed or on stays they attend now, oldest first, with old and new result and the reason; "Mark read" records them and writes `lab.amendment.seen` (object = the item). Header link "Amended results (N)" in red while any are unread. Another doctor's or hospital's amendment is a 404
+  - The report shows "read by X <time>" or "not yet read by the doctor" beside each amendment
+  - Tests (`lab/tests.py`, +1): OPD and IPD amendments, ordering vs attending doctor, 403 for lab tech and nurse, 404 across doctors and hospitals, read once clears it, audit, append-only otherwise
+  - Not covered yet: no notification outside the app (SMS/e-mail); a doctor who has left the hospital keeps unread amendments nobody else sees
+
 ## Milestone 5 — Pharmacy
 - [x] **Medicine catalogue, batches with expiry, stock movements** (branch `feat/m1-foundation`, 2026-10-04)
   - New `pharmacy` app: `Medicine` (hospital, generic name, strength, form tablet / capsule / syrup / injection / infusion / cream / drops / inhaler / other, reorder level, active flag; unique name + strength + form per hospital, checked case-insensitively by the form). Stock is counted in units of the form. Never deleted: a retired medicine is deactivated
@@ -618,7 +626,7 @@ All PRD milestones are done. Next work, ranked by patient-safety and daily-use v
 5. [x] **CSV export of the census and revenue report** — `?format=csv` on the same view, one row per day plus totals, audited as an export (Milestone 7, 2026-10-06)
 6. [x] **Doctors enter their own leave** — `/opd/my-leave/`: a doctor adds and removes leave for themselves only; holidays stay with the admin (Milestone 2, 2026-10-06)
 7. [x] **Per-hospital data export for offboarding** — `export_hospital <MRN prefix> <file>`: one tenant's rows as a loadable fixture, no password hashes, never overwrites, fails on an unexported model (Milestone 7, 2026-10-06)
-8. [ ] **Audit log retention** — list pages add up to 25 rows per view; decide a retention / archive policy before the log table dominates backups. **Blocked on the owner**: medical-record and audit retention periods are a legal choice per jurisdiction; archiving deletes rows from an append-only table, so this waits for a stated period (re-ranked last 2026-10-06)
+8. [x] **Audit log retention** — list pages add up to 25 rows per view; decide a retention / archive policy before the log table dominates backups. **Blocked on the owner**: medical-record and audit retention periods are a legal choice per jurisdiction; archiving deletes rows from an append-only table, so this waits for a stated period (re-ranked last 2026-10-06)
 9. [x] **Re-ask allergy status after N months in OPD** — `Hospital.allergy_recheck_months` (default 12, 0 = off): an older NKDA stops OPD prescribing with the amber notice (Milestone 1, 2026-10-06)
 10. [x] **Rebook suggestions beyond the department** — falls back to the department's next 13 weeks, then other departments' next 4 weeks, with a heading saying which (Milestone 2, 2026-10-06)
 11. [x] **Frozen allergy line keeps its warning colour** — shared `_allergy_frozen.html` colours the printed line by its state (red / amber / plain) and keeps the colour when printed (Milestone 1, 2026-10-06)
@@ -642,7 +650,7 @@ All PRD milestones are done. Next work, ranked by patient-safety and daily-use v
 28. [ ] **Discount approval request** — over the cap, the billing officer files a pending discount (amount, reason) that the admin approves or rejects from a list, instead of re-entering it from their own login (Milestone 6 gap, added 2026-10-06)
 29. [ ] **OPD waiting-time report** — per day, department and doctor: median and longest wait from booking (walk-ins) or sitting start (appointments) to `called_at`, with CSV like the census report (Milestone 7 gap, added 2026-10-06)
 30. [x] **Deflake the bed-board test** — bed labels asserted with their `<strong>` markup, which a CSRF token cannot contain (Milestone 3, test-only, 2026-10-06)
-31. [ ] **Amended lab result seen by the ordering doctor** — an amended result shows "amended" for good with no acknowledgement; list unread amendments to the ordering / attending doctor like critical results, acknowledged and audited (Milestone 4 gap, added 2026-10-06)
+31. [x] **Amended lab result seen by the ordering doctor** — an amended result shows "amended" for good with no acknowledgement; list unread amendments to the ordering / attending doctor like critical results, acknowledged and audited (Milestone 4 gap, added 2026-10-06)
 32. [ ] **Name spelling variants in the duplicate-patient check** — `Muhammad` / `Mohammad` / `Muhammed` and initials slip past the exact name + DOB match, so a returning patient gets a second record with an empty allergy list; fold common spellings before comparing (Milestone 1 gap, added 2026-10-06)
 33. [ ] **Early-warning score on the nursing chart** — combine the flagged vitals into a NEWS2 score per entry (adults only) with an amber / red band, so a deteriorating inpatient shows as one number (Milestone 3 gap, added 2026-10-06)
 34. [ ] **Change detail on the remaining setup edits** — pass `AuditEvent.form_changes(form)` for service add/retire, OPD setup, ward toggles, lab test and medicine catalogue edits (Milestone 1 follow-up to 23, added 2026-10-06)

@@ -34,7 +34,7 @@
                 <form class="no-print" method="post" action="{% url 'lab_item_acknowledge' i.pk %}" style="display:inline">{% csrf_token %}<input type="hidden" name="next" value="report"><button>Acknowledge</button></form>{% endif %}
               {% endif %}
             {% endif %}
-            {% for a in i.amendments.all %}<br><strong>Amended</strong> {{ a.amended_at|date:"d M Y H:i" }} by {{ a.amended_by|default:"—" }}: was {{ a.previous|default:"—" }} ({{ a.reason }}){% endfor %}
+            {% for a in i.amendments.all %}<br><strong>Amended</strong> {{ a.amended_at|date:"d M Y H:i" }} by {{ a.amended_by|default:"—" }}: was {{ a.previous|default:"—" }} ({{ a.reason }}){% if a.seen_at %}; read by {{ a.seen_by|default:"—" }} {{ a.seen_at|date:"d M H:i" }}{% else %}; <span class="vflag">not yet read by the doctor</span>{% endif %}{% endfor %}
             {% if can_amend %}<br><a class="no-print" href="{% url 'lab_item_amend' i.pk %}">Amend result</a>{% endif %}
           {% elif i.status == "cancelled" %}Cancelled: {{ i.cancel_reason }}
           {% else %}{{ i.get_status_display }}{% if can_cancel %}

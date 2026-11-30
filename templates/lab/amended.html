@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Amended results{% endblock %}
+{% block content %}
+<h1>Amended results</h1>
+<p>Results the lab corrected after reporting, on tests you ordered or on stays you attend, oldest first.
+  Mark each as read once you have checked the new value; your name and the time are recorded.</p>
+<table>
+  <tr><th>Amended</th><th>Patient</th><th>From</th><th>Test</th><th>Was</th><th>Now</th><th>Reason</th><th></th></tr>
+  {% for a in amendments %}
+    <tr>
+      <td>{{ a.amended_at|date:"d M H:i" }} by {{ a.amended_by|default:"—" }}</td>
+      <td>{{ a.item.order.patient.mrn }} {{ a.item.order.patient.full_name }}</td>
+      <td>{% if a.item.order.admission %}{{ a.item.order.admission.bed }}{% else %}OPD{% endif %}</td>
+      <td>{{ a.item.test.code }} · {{ a.item.test.name }}</td>
+      <td>{{ a.previous|default:"—" }}</td>
+      <td><strong>{{ a.item.result|default:"—" }}</strong>{% if a.item.flag %} <span class="vflag">{{ a.item.flag }}</span>{% endif %}</td>
+      <td>{{ a.reason }}</td>
+      <td><a href="{% url 'lab_report' a.item.order_id %}">Report</a>
+        <form method="post" action="{% url 'lab_amendment_seen' a.pk %}" style="display:inline">{% csrf_token %}<button>Mark read</button></form></td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="8">No unread amended results.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}
