@@ -1,8 +1,9 @@
 # Changelog
 
-## 1.0.0-rc.1 — 2026-11-30
-Release candidate for the pilot ([docs/V1_PLAN.md](docs/V1_PLAN.md)). `v1.0.0` is tagged after the pilot's
-two weeks of hypercare ([docs/GO_LIVE.md](docs/GO_LIVE.md)).
+## 1.0.0 — 2026-11-30
+First release ([docs/V1_PLAN.md](docs/V1_PLAN.md)). Tagged by the owner's decision before the pilot: the
+two-week pilot with hypercare ([docs/GO_LIVE.md](docs/GO_LIVE.md)) is still to run, and its fixes go into
+1.0.x releases.
 
 ### Clinical safety
 - Amended lab results are listed to the ordering and attending doctor until they mark them read.

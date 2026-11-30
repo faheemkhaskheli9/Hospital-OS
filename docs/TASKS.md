@@ -737,4 +737,4 @@ Tracks [V1_PLAN.md](V1_PLAN.md). Phase 1 tasks are recorded in their milestones 
   - `manage.py daily_check [--backup-dir] [--hours]`: newest dump's age (> 26 h is a problem), sign-ins / failures / lockouts, and per hospital the audit activity, critical results unacknowledged > 1 h, amended results unread > 24 h, till differences awaiting sign-off; exits 1 when something needs action. The compose web service mounts `./backups` read-only for it. Test (`hospitals/tests.py`, +1)
   - `CHANGELOG.md` at `1.0.0-rc.1`; README, PRD and V1_PLAN updated
 - [ ] **Staging UAT, pilot go-live and hypercare** — needs the owner: hosting decision, pilot hospital, retention periods, 2FA roles, printers (V1_PLAN "Decisions needed"); follow GO_LIVE.md
-- [ ] **Tag `v1.0.0`** — after hypercare meets the V1_PLAN exit criteria
+- [x] **Tag `v1.0.0`** (2026-11-30) — tagged before the pilot by the owner's decision; pilot fixes ship as 1.0.x

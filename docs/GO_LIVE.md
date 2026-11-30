@@ -52,7 +52,7 @@ docker compose logs --since 24h web | grep -cE '" 5[0-9]{2} '                  #
 - [ ] Fix blockers only (each with a test, through CI, deployed after a backup); everything else goes to the
       v1.1 list.
 - [ ] One restore drill from a production dump during the two weeks.
-- [ ] End of hypercare: V1_PLAN exit criteria met → tag `v1.0.0` (CHANGELOG), update README.
+- [ ] End of hypercare: V1_PLAN exit criteria met → tag the current `1.0.x` (CHANGELOG), update README.
 
 ## 6. Issue log
 | Date | Role | What happened | Blocker? | Fixed in | Notes |
