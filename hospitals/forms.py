@@ -16,9 +16,15 @@ class HospitalSettingsForm(forms.ModelForm):
         min_value=0, max_value=100, label="Discount cap (% of the account)",
         help_text="Billing officers may discount up to this share of an account's charges; above it only the admin. 100 = no cap.")
 
+    till_float = forms.DecimalField(min_value=0, max_digits=12, decimal_places=2, label="Opening float per till",
+                                    help_text="Change money each cashier's drawer starts a shift with.")
+    till_signoff_above = forms.DecimalField(
+        min_value=0, max_digits=12, decimal_places=2, label="Till differences needing sign-off above",
+        help_text="A till close off by more than this needs a billing officer or admin other than the cashier to confirm it; 0 = any difference.")
+
     class Meta:
         model = Hospital
-        fields = ["currency", "allergy_recheck_months", "discount_cap_percent"]
+        fields = ["currency", "allergy_recheck_months", "discount_cap_percent", "till_float", "till_signoff_above"]
 
     def __init__(self, *args, currency_locked=False, **kwargs):
         super().__init__(*args, **kwargs)

@@ -98,14 +98,14 @@ class StaffManagementTests(TestCase):
         self.client.force_login(self.admin)
         self.assertContains(self.client.get(url), "Re-ask allergies after")
         for bad in ({"currency": "RUPEE", "allergy_recheck_months": 6}, {"currency": "USD", "allergy_recheck_months": -1},
-                    {"currency": "USD", "allergy_recheck_months": 121}, {"currency": "USD", "discount_cap_percent": 101}):
-            self.assertEqual(self.client.post(url, {"allergy_recheck_months": 6, "discount_cap_percent": 100, **bad}).status_code, 200)
-        self.assertRedirects(self.client.post(url, {"currency": "usd", "allergy_recheck_months": 6, "discount_cap_percent": 20}), url)
+                    {"currency": "USD", "allergy_recheck_months": 121}, {"currency": "USD", "discount_cap_percent": 101, "till_float": 0, "till_signoff_above": 0}):
+            self.assertEqual(self.client.post(url, {"allergy_recheck_months": 6, "discount_cap_percent": 100, "till_float": 0, "till_signoff_above": 0, **bad}).status_code, 200)
+        self.assertRedirects(self.client.post(url, {"currency": "usd", "allergy_recheck_months": 6, "discount_cap_percent": 20, "till_float": 0, "till_signoff_above": 0}), url)
         self.a.refresh_from_db()
         self.b.refresh_from_db()
         self.assertEqual((self.a.currency, self.a.allergy_recheck_months, self.a.discount_cap_percent), ("USD", 6, 20))
         self.assertEqual((self.b.currency, self.b.allergy_recheck_months, self.b.discount_cap_percent), ("PKR", 12, 100))
-        self.client.post(url, {"currency": "USD", "allergy_recheck_months": 6, "discount_cap_percent": 20})  # no change, no event
+        self.client.post(url, {"currency": "USD", "allergy_recheck_months": 6, "discount_cap_percent": 20, "till_float": 0, "till_signoff_above": 0})  # no change, no event
         self.assertEqual(AuditEvent.objects.get(hospital=self.a, action="hospital.settings.update").detail,
                          "currency: PKR → USD; allergy_recheck_months: 12 → 6; discount_cap_percent: 100 → 20")
         # the viewer's own audit.view event must not push the oldest row off the page
@@ -119,7 +119,7 @@ class StaffManagementTests(TestCase):
         visit = Visit.objects.create(hospital=self.a, patient=p, schedule=sitting, date=timezone.localdate(), token=1, kind="walk_in")
         Charge.objects.create(hospital=self.a, patient=p, visit=visit, source="service", description="ECG", quantity=1, unit_price=500)
         self.assertContains(self.client.get(url), "Locked")
-        self.client.post(url, {"currency": "EUR", "allergy_recheck_months": 0, "discount_cap_percent": 20})
+        self.client.post(url, {"currency": "EUR", "allergy_recheck_months": 0, "discount_cap_percent": 20, "till_float": 0, "till_signoff_above": 0})
         self.a.refresh_from_db()
         self.assertEqual((self.a.currency, self.a.allergy_recheck_months), ("USD", 0))  # window still editable
 

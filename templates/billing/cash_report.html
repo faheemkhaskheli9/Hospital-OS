@@ -26,13 +26,26 @@
 </table>
 <h2>Till closes</h2>
 <table>
-  <tr><th>Time</th><th>Cashier</th><th>Since</th><th>Expected cash</th><th>Counted</th><th>Difference</th><th>Reason</th></tr>
+  <tr><th>Time</th><th>Cashier</th><th>Since</th><th>Float</th><th>Expected cash</th><th>Counted</th><th>Difference</th><th>Reason</th><th>Sign-off</th></tr>
   {% for c in till_closes %}
     <tr><td>{{ c.closed_at|date:"H:i" }}</td><td>{{ c.cashier|default:"—" }}</td><td>{{ c.opened_at|default:"first close" }}</td>
-      <td>{{ c.expected }}</td><td>{{ c.counted }}</td><td{% if c.difference %} style="color:#b00020"{% endif %}>{{ c.difference }}</td>
-      <td>{{ c.reason|default:"—" }}</td></tr>
+      <td>{{ c.opening_float }}</td><td>{{ c.expected }}</td><td>{{ c.counted }}</td><td{% if c.difference %} style="color:#b00020"{% endif %}>{{ c.difference }}</td>
+      <td>{{ c.reason|default:"—" }}</td>
+      <td>{% if c.signed_off_at %}{{ c.signed_off_by|default:"—" }} {{ c.signed_off_at|date:"H:i" }}{% elif c.needs_signoff %}<span class="vflag">awaiting</span>{% else %}—{% endif %}</td></tr>
   {% empty %}
-    <tr><td colspan="7">No till closed on this day.</td></tr>
+    <tr><td colspan="9">No till closed on this day.</td></tr>
+  {% endfor %}
+</table>
+<h2>Till differences awaiting sign-off{% if awaiting_signoff %} ({{ awaiting_signoff|length }}){% endif %}</h2>
+<p>Any day. A billing officer or admin other than the cashier confirms each once they have checked it.</p>
+<table>
+  <tr><th>Closed</th><th>Cashier</th><th>Expected</th><th>Counted</th><th>Difference</th><th>Reason</th><th></th></tr>
+  {% for c in awaiting_signoff %}
+    <tr><td>{{ c.closed_at|date:"d M H:i" }}</td><td>{{ c.cashier|default:"—" }}</td><td>{{ c.expected }}</td><td>{{ c.counted }}</td>
+      <td style="color:#b00020">{{ c.difference }}</td><td>{{ c.reason }}</td>
+      <td>{% if can_signoff and c.cashier_id != request.user.pk %}<form method="post" action="{% url 'billing_till_signoff' c.pk %}">{% csrf_token %}<button>Sign off</button></form>{% endif %}</td></tr>
+  {% empty %}
+    <tr><td colspan="7">None.</td></tr>
   {% endfor %}
 </table>
 {% endblock %}

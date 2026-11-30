@@ -6,6 +6,7 @@ from django import forms
 from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -378,11 +379,16 @@ def cash_report(request):
         "day": day, "payments": payments, "by_method": sorted(by_method.items()), "by_staff": sorted(by_staff.items()),
         "net": sum((p.signed for p in payments), Decimal(0)),
         "till_closes": TillClose.objects.filter(hospital=request.hospital, closed_at__gte=start, closed_at__lt=start + timedelta(days=1))
-                                        .select_related("cashier"),
+                                        .select_related("cashier", "signed_off_by"),
+        # on any day, so an old one is not forgotten
+        "awaiting_signoff": TillClose.objects.filter(hospital=request.hospital, needs_signoff=True, signed_off_at__isnull=True)
+                                             .select_related("cashier").order_by("closed_at"),
+        "can_signoff": has_perm(request.membership, "billing.till_signoff"),
     })
 
 
 class TillCloseForm(forms.Form):
+    opening_float = forms.DecimalField(label="Opening float (change money you started with)", max_digits=12, decimal_places=2, min_value=0)
     counted = forms.DecimalField(label="Cash counted in the drawer", max_digits=12, decimal_places=2, min_value=0)
     reason = forms.CharField(max_length=200, required=False, label="Reason for any difference")
 
@@ -390,30 +396,52 @@ class TillCloseForm(forms.Form):
 @require_perm("billing.collect")
 @require_http_methods(["GET", "POST"])
 def till_close(request):
-    """The signed-in cashier closes their shift: cash counted vs. their cash taken since their last close."""
-    last = TillClose.objects.filter(hospital=request.hospital, cashier=request.user).first()
+    """The signed-in cashier closes their shift: cash counted vs. the opening float plus their cash taken
+    since their last close. A difference above the hospital's threshold waits for a supervisor's sign-off."""
+    hospital = request.hospital
+    last = TillClose.objects.filter(hospital=hospital, cashier=request.user).first()
     since = last.closed_at if last else None
-    form = TillCloseForm(request.POST or None)
+    form = TillCloseForm(request.POST or None, initial={"opening_float": hospital.till_float})
     if form.is_valid():
         with transaction.atomic():
             # ponytail: the hospital row serialises closes (as receipt numbers do); a payment whose insert commits
             # after this read but with an earlier received_at falls between two closes — per-cashier locks if it bites
-            next_number(Payment, request.hospital)
-            last = TillClose.objects.filter(hospital=request.hospital, cashier=request.user).first()
+            next_number(Payment, hospital)
+            last = TillClose.objects.filter(hospital=hospital, cashier=request.user).first()
             since, now = (last.closed_at if last else None), timezone.now()
-            expected = till_expected(request.hospital, request.user, since, now)
+            opening_float = form.cleaned_data["opening_float"]
+            expected = opening_float + till_expected(hospital, request.user, since, now)
             counted, reason = form.cleaned_data["counted"], form.cleaned_data["reason"].strip()
             if counted != expected and not reason:
                 form.add_error("reason", f"The count differs from the expected {expected}; say why.")
             else:
-                close = TillClose.objects.create(hospital=request.hospital, cashier=request.user, opened_at=since,
-                                                 closed_at=now, expected=expected, counted=counted, reason=reason)
-                AuditEvent.record(request, "billing.till.close", close)
+                close = TillClose.objects.create(
+                    hospital=hospital, cashier=request.user, opened_at=since, closed_at=now, opening_float=opening_float,
+                    expected=expected, counted=counted, reason=reason,
+                    needs_signoff=abs(counted - expected) > hospital.till_signoff_above)
+                AuditEvent.record(request, "billing.till.close", close,
+                                  f"float {opening_float}; expected {expected}; counted {counted}")
                 return redirect("billing_till")
     return render(request, "billing/till.html", {
-        "form": form, "since": since, "expected": till_expected(request.hospital, request.user, since, timezone.now()),
-        "closes": TillClose.objects.filter(hospital=request.hospital, cashier=request.user)[:10],
+        "form": form, "since": since, "taken": till_expected(hospital, request.user, since, timezone.now()),
+        "closes": TillClose.objects.filter(hospital=hospital, cashier=request.user)[:10],
     }, status=400 if form.errors else 200)
+
+
+@require_perm("billing.till_signoff")
+@require_POST
+def till_signoff(request, pk):
+    """A billing officer or admin other than the cashier confirms a till close's difference."""
+    with transaction.atomic():
+        close = get_object_or_404(TillClose.objects.select_for_update(), pk=pk, hospital=request.hospital)
+        if not close.awaiting_signoff:
+            return HttpResponseBadRequest("This till close does not need a sign-off.")
+        if close.cashier_id == request.user.pk:
+            return HttpResponseBadRequest("Someone other than the cashier must sign off their till.")
+        close.signed_off_by, close.signed_off_at = request.user, timezone.now()
+        close.save(update_fields=["signed_off_by", "signed_off_at"])
+        AuditEvent.record(request, "billing.till.signoff", close, f"difference {close.difference}")
+    return redirect(f"{reverse('billing_cash_report')}?date={timezone.localdate(close.closed_at).isoformat()}")
 
 
 REPORT_MAX_DAYS = 92
