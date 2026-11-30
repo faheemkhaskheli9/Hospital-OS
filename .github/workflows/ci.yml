@@ -71,7 +71,8 @@ jobs:
 
   browser:
     # One patient's journey through every module in Chromium (smoke/test_journey.py).
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.55 installs Chromium's system dependencies only for Ubuntu releases it knows.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16
