@@ -679,3 +679,35 @@ All PRD milestones are done. Next work, ranked by patient-safety and daily-use v
 34. [ ] **Change detail on the remaining setup edits** — pass `AuditEvent.form_changes(form)` for service add/retire, OPD setup, ward toggles, lab test and medicine catalogue edits (Milestone 1 follow-up to 23, added 2026-10-06)
 
 Order of work from 2026-10-06 (patient safety, then money, then planning): 11, 12, 17, 15, 13, 16, 10, 14, 18, 19, 20, 21, 26, 22, 30, 23, 27 (done); then 31, 32, 24, 25, 28, 33, 29, 34; 8 waits for a retention period from the owner. Next up: 31.
+
+## v1.0 release
+Tracks [V1_PLAN.md](V1_PLAN.md). Phase 1 tasks are recorded in their milestones above (31, 32, 33, 24, 25; 8 was already done).
+
+### Phase 2 — Production hardening
+- [x] **App server, static files, container** (branch `main`, 2026-11-30)
+  - `gunicorn` and `whitenoise` pinned; WhiteNoise serves `STATIC_ROOT` with hashed, compressed names in production (plain storage in development and tests, which never run `collectstatic`)
+  - `Dockerfile` (python:3.12-slim, `collectstatic` at build, non-root user, `deploy/entrypoint.sh` migrates when `RUN_MIGRATIONS=1`), `.dockerignore`, `docker-compose.yml` (PostgreSQL 16 with a health check, the app, Caddy with automatic TLS), `.env.example`
+  - `deploy/initdb.sh` creates the app role on the first database start: owns the database, `NOSUPERUSER NOBYPASSRLS`
+  - Checked by hand: image built, stack up, web healthy, migrations applied, `hospitalos_app` = `f | f` for superuser/bypassrls, 28 RLS policies, onboarding inside the container, static CSS served, HTTP → HTTPS redirect, `deploy/backup.sh` wrote a 230 kB dump
+- [x] **Error pages and health check** (branch `main`, 2026-11-30)
+  - `400.html`, `403.html` (role not allowed), `404.html` (also for another hospital's record), standalone `500.html`; none shows request or record details
+  - `GET /healthz/`: 200 when the database answers and no migration is pending, else 503 (logged); no auth, no tenant data, exempt from the HTTPS redirect
+- [x] **Logging and error tracking** (branch `main`, 2026-11-30)
+  - `config.ops.RequestIdMiddleware`: request id from a safe `X-Request-ID` or a new uuid, on every log line (`LOGGING` to stdout, `DJANGO_LOG_LEVEL`) and in the response header
+  - Sentry only with `SENTRY_DSN`: `send_default_pii=False`, no local variables or breadcrumbs, and `scrub_event` keeps only method, URL path (no query) and stack; extra/contexts limited to runtime/os/trace
+- [x] **Sign-in protection, password change, sign-in reset** (branch `main`, 2026-11-30)
+  - New `accounts` app (platform-wide, skipped by the hospital export/purge): `SignInEvent` (append-only: sign-in, failure, lockout, second factor, password change, reset) and `Security` (forced password change, TOTP secret)
+  - Throttled sign-in form: refused before the password check after `LOGIN_LOCKOUT_ATTEMPTS` (5) failures of a username since its last success, or `LOGIN_LOCKOUT_IP_ATTEMPTS` (30) from an address, within `LOGIN_LOCKOUT_MINUTES` (15); `/admin/login/` redirects to it
+  - Every temporary password (new staff on `/staff/`, `onboard_hospital`, resets) must be changed before any other page opens; own password page at `/accounts/password_change/` (header link "Password")
+  - `/staff/` "Reset sign-in" (admin, audited `staff.reset_sign_in`): new temporary password shown once, authenticator forgotten; refused for the admin themselves, superusers and anyone with a membership in another hospital; `manage.py reset_sign_in <username>` for the operator
+- [x] **Two-step sign-in (TOTP)** (branch `main`, 2026-11-30)
+  - `accounts/totp.py` (RFC 6238 SHA-1, 6 digits, 30 s, ±1 step, a code accepted once; checked against the RFC test vector) — no new dependency
+  - `DJANGO_2FA_ROLES` (default `admin` in production, off in development) plus superusers: after sign-in only `/accounts/two-factor/` opens — setup with the key and `otpauth://` link the first time, the code every sign-in; 5 wrong codes sign the user out; `next` is checked to stay on this site
+- [x] **`/admin/` superusers only** (branch `main`, 2026-11-30): `has_permission` requires a superuser; `DJANGO_ADMIN_ENABLED=0` removes it
+- [x] **Scheduled jobs** (branch `main`, 2026-11-30): `deploy/backup.sh` (dump via the db container, keeps 14 days) and `deploy/crontab.example` (daily dump + off-host copy, monthly `archive_audit_log`); OPERATIONS.md "Deploy", "Sign-in security" and a compose restore drill
+- [x] **CI additions** (branch `main`, 2026-11-30)
+  - `dependencies` job: `pip-audit -r requirements.txt` — it found 32 known issues in Django 5.2.6, so Django is now 5.2.19 (no code change needed)
+  - `browser` job: `smoke/test_journey.py` (Playwright, skipped unless `BROWSER_TESTS=1`): reception registers and books, the doctor calls in, records, prescribes (recording NKDA) and orders HB, nurse collects, lab receives and reports 12.1 (L), pharmacy dispenses 6 tablets, reception admits, billing takes 1915.00 and issues the 1915.00 invoice. Passes locally against Chromium
+  - `image` job: builds the image, starts it against PostgreSQL 16 and waits for `/healthz/`
+  - Tests (`accounts/tests.py`, +11): lockout per username and per address, window expiry, admin login redirect; 2FA setup, verify, replay refused, drift window, off-site `next`, sign-out after wrong codes; RFC vector; admin reset and its refusals; forced change; operator command; admin site superusers only; health check, request id, pending migration and database failure; error pages; Sentry scrubbing. Suite: 131 tests (3 skipped without PostgreSQL / browser)
+  - Not covered yet: no recovery codes for a lost phone (the admin or operator resets); no WebAuthn; lockout state lives in the database (fine for one host, move to a cache with several); the image job does not run the browser test against the built image

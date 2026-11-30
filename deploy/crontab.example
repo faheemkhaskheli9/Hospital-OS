@@ -3,5 +3,5 @@
 15 2 * * *  cd /srv/hospitalos && deploy/backup.sh >> /var/log/hospitalos-backup.log 2>&1
 45 2 * * *  cd /srv/hospitalos && rclone copy backups remote:hospitalos-backups >> /var/log/hospitalos-backup.log 2>&1
 # Monthly: move audit events older than AUDIT_RETENTION_DAYS to an archive file (kept in the audit-archives volume).
-30 3 1 * *  cd /srv/hospitalos && docker compose exec -T web python manage.py archive_audit_log >> /var/log/hospitalos-audit.log 2>&1
+30 3 1 * *  cd /srv/hospitalos && docker compose exec -T web sh -c 'python manage.py archive_audit_log "$AUDIT_ARCHIVE_DIR/audit-$(date +\%F).jsonl.gz"' >> /var/log/hospitalos-audit.log 2>&1
 # Monthly restore drill is manual: docs/OPERATIONS.md "Restore drill".

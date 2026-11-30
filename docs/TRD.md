@@ -4,7 +4,7 @@
 - Django 5.2 (server-rendered templates + Django admin), Python 3.12+.
 - PostgreSQL in production and CI; SQLite allowed for local development.
 - Modular monolith: one Django project (`config/`), one app per module
-  (`hospitals`, `patients`, then `opd`, `ipd`, `lab`, `pharmacy`, `billing`).
+  (`accounts`, `hospitals`, `patients`, `opd`, `ipd`, `lab`, `pharmacy`, `billing`).
 
 ## Multi-tenancy
 Tenant = `hospitals.Hospital`. Every tenant-owned table has a non-null
@@ -34,6 +34,15 @@ maps each role to a set of permission strings (`patient.view`,
 `@require_perm("...")`. Permissions are code, not data, until a hospital needs
 custom roles.
 
+## Authentication
+Django accounts, server-side sessions (end with the browser, 8 idle hours).
+`accounts` app: throttled sign-in (per username and per address,
+`LOGIN_LOCKOUT_*`), TOTP two-step sign-in for `DJANGO_2FA_ROLES` and
+superusers (RFC 6238, codes used once), forced change of every temporary
+password, and `SignInEvent` (append-only, platform-wide) for sign-ins,
+failures, lockouts and second-factor checks. Hospital admins reset sign-in
+only for staff who work in no other hospital. `/admin/` is superusers only.
+
 ## Audit
 `hospitals.AuditEvent` is append-only: time, hospital, actor, action,
 object type, object id, IP. Recorded for writes **and** reads of patient
@@ -53,9 +62,18 @@ each customer.
 `DecimalField(max_digits=12, decimal_places=2)`, currency per hospital
 (default PKR). No floats anywhere in billing.
 
+## Deployment
+Docker image (gunicorn, WhiteNoise static files with hashed names), compose
+stack with PostgreSQL 16 and Caddy (TLS). `/healthz/` for probes; logs to
+stdout with a request id; optional Sentry with every request detail and user
+scrubbed. See OPERATIONS.md "Deploy".
+
 ## Quality gates (CI)
 `manage.py check`, `makemigrations --check`, `manage.py test` on PostgreSQL 16,
-`check --deploy` with production settings.
+`check --deploy` with production settings, `pip-audit` of the pinned
+dependencies, a Playwright browser smoke test of one patient's journey
+(`smoke/`), and a build of the production image that must start, migrate and
+answer `/healthz/`.
 
 ## Configuration
 Environment variables, same names as Academy-Management:

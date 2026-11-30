@@ -104,10 +104,19 @@ and purging one hospital's data:
 ```bash
 .venv/Scripts/python manage.py test
 ```
-CI runs the checks, migration check, tests on PostgreSQL 16, and `check --deploy`.
+CI runs the checks, migration check, tests on PostgreSQL 16, `check --deploy`,
+`pip-audit`, a browser smoke test and a build of the production image. The
+browser test runs locally with `pip install -r requirements-dev.txt`,
+`python -m playwright install chromium` and `BROWSER_TESTS=1 python manage.py test smoke`.
+
+## Deploy
+`docker compose up -d --build` after filling `.env` from `.env.example`:
+PostgreSQL 16, the app (gunicorn) and Caddy with automatic TLS. Details,
+backups and sign-in security: [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Configuration
 SQLite by default. For PostgreSQL set `DB_ENGINE=django.db.backends.postgresql`
 and `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`. Production needs
 `DJANGO_DEBUG=0`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, and the
-`DJANGO_SECURE_HSTS_*` settings.
+`DJANGO_SECURE_HSTS_*` settings; optional `DJANGO_2FA_ROLES`,
+`LOGIN_LOCKOUT_*`, `SENTRY_DSN`, `DJANGO_ADMIN_ENABLED`, `DJANGO_LOG_LEVEL`.
