@@ -445,3 +445,33 @@ class ArchiveAuditLogTests(TestCase):
 
             call_command("loaddata", path, stdout=StringIO())  # the archive restores with loaddata
             self.assertTrue(AuditEvent.objects.filter(pk=old_a.pk).exists())
+
+
+class SeedDemoTests(TestCase):
+    def test_builds_a_working_demo_hospital_once(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        from billing.models import Service
+        from ipd.models import Bed
+        from lab.models import LabTest
+        from opd.models import DoctorSchedule
+        from pharmacy.models import Medicine
+
+        out = StringIO()
+        call_command("seed_demo", "demo", "--patients", "12", stdout=out)
+        hospital = Hospital.objects.get(mrn_prefix="DEMO")
+        password = out.getvalue().rsplit(" ", 1)[1].strip()
+        self.assertEqual(Patient.objects.filter(hospital=hospital).count(), 12)
+        self.assertEqual(hospital.next_mrn, 13)
+        self.assertEqual(Membership.objects.filter(hospital=hospital, role=Role.DOCTOR).count(), 3)
+        self.assertEqual(DoctorSchedule.objects.filter(hospital=hospital).count(), 4 * 6 * 2)
+        self.assertEqual(Bed.objects.filter(hospital=hospital).count(), 8 + 4 + 4)
+        self.assertEqual((LabTest.objects.filter(hospital=hospital).count(), Medicine.objects.filter(hospital=hospital).count(),
+                          Service.objects.filter(hospital=hospital).count()), (7, 8, 5))
+        self.assertTrue(self.client.login(username="demo-receptionist", password=password))
+        self.assertContains(self.client.get(reverse("patient_list")), "DEMO-000001")
+        with self.assertRaises(CommandError):
+            call_command("seed_demo", "DEMO", stdout=StringIO())
