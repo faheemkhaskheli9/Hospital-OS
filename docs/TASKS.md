@@ -738,3 +738,14 @@ Tracks [V1_PLAN.md](V1_PLAN.md). Phase 1 tasks are recorded in their milestones 
   - `CHANGELOG.md` at `1.0.0-rc.1`; README, PRD and V1_PLAN updated
 - [ ] **Staging UAT, pilot go-live and hypercare** — needs the owner: hosting decision, pilot hospital, retention periods, 2FA roles, printers (V1_PLAN "Decisions needed"); follow GO_LIVE.md
 - [x] **Tag `v1.0.0`** (2026-11-30) — tagged before the pilot by the owner's decision; pilot fixes ship as 1.0.x
+
+### Review fixes after 1.0.0 (2026-12-25)
+- [x] **Adversarial review of the v1 changes** (branch `main`)
+  - Wrong authenticator codes were counted only since the last password sign-in, so signing in again reset them (unbounded code guessing). Now counted since the last passed code (`SignInEvent.two_factor_failures`), and the password sign-in is refused while that limit holds
+  - Behind the compose proxy, `REMOTE_ADDR` was the proxy for every request: 30 failures by anyone locked out every user, and the sign-in and audit logs had one address. `config.ops.TrustedProxyMiddleware` (`DJANGO_TRUST_X_FORWARDED_FOR=1`, set in docker-compose) uses the last `X-Forwarded-For` entry when it is a valid address
+  - Sentry scrubbing kept exception and log message texts (database errors quote row values, e.g. a CNIC); now replaced by `[scrubbed]`, exception types kept
+  - `DJANGO_2FA_ROLES="admin, billing"` kept `" billing"`, silently disabling 2FA for that role; entries are trimmed
+  - An admin could reset a fellow admin's sign-in and sign in as them; refused (operator only), button hidden
+  - `import_patients` compared each row with every earlier one (hours for a large register); existing patients and earlier rows now share one in-memory index by phone, CNIC and date of birth + surname, so 20,000 rows check in seconds
+  - A code could pass twice in two simultaneous requests; the step is re-checked under a row lock
+  - Tests (+6): 2FA count across sign-ins and sign-in refusal, trimmed roles, admin reset refused, client address with and without the setting, scrubbed exception and log texts, 20,001-row import in under 60 s with its in-file duplicate found

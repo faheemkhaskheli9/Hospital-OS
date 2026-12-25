@@ -7,12 +7,54 @@ from django.db import transaction
 from hospitals.middleware import set_db_hospital
 from hospitals.models import AuditEvent, Hospital
 from patients.forms import PatientForm
-from patients.models import Patient, names_match
-from patients.views import possible_duplicates
+from patients.models import Patient, name_tokens, names_match
 
 COLUMNS = ["mrn", "full_name", "sex", "date_of_birth", "phone", "cnic", "address"]
 SEX = {"m": "M", "male": "M", "f": "F", "female": "F", "o": "O", "other": "O"}
 MAX_MRN = Patient._meta.get_field("mrn").max_length
+
+
+class DuplicateIndex:
+    """Possible-duplicate lookup with the registration check's rules (same phone, same CNIC, or same date of
+    birth with `names_match`), in memory. Same-birthday names are bucketed by their last word: its skeleton,
+    or, for an initial, its letter (with every word also filed under its first letter, so "Ali K." finds
+    "Ali Khan"). `names_match` then runs only on a handful of candidates."""
+
+    def __init__(self):
+        self.by_phone, self.by_cnic, self.by_dob_name = {}, {}, {}
+
+    @staticmethod
+    def _surnames(full_name):
+        """(skeleton, first letter as typed) of the last word, with and without the Muhammad prefix dropped."""
+        return {tokens[-1] for drop in (True, False) if (tokens := name_tokens(full_name, drop))}
+
+    def add(self, label, full_name, phone, cnic, dob):
+        if phone:
+            self.by_phone.setdefault(phone, label)
+        if cnic:
+            self.by_cnic.setdefault(cnic, label)
+        if dob:
+            for skeleton, first in self._surnames(full_name):
+                keys = [(dob, "initial", first)] if len(skeleton) == 1 else [(dob, "word", skeleton), (dob, "letter", first)]
+                for key in keys:
+                    self.by_dob_name.setdefault(key, []).append((label, full_name))
+
+    def matches(self, full_name, phone, cnic, dob, limit=3):
+        found = []
+        for label in (self.by_phone.get(phone) if phone else None, self.by_cnic.get(cnic) if cnic else None):
+            if label and label not in found:
+                found.append(label)
+        if dob:
+            candidates = []
+            for skeleton, first in self._surnames(full_name):
+                if len(skeleton) == 1:  # an initial matches a word or an initial with that letter
+                    candidates += self.by_dob_name.get((dob, "initial", first), []) + self.by_dob_name.get((dob, "letter", first), [])
+                else:
+                    candidates += self.by_dob_name.get((dob, "word", skeleton), []) + self.by_dob_name.get((dob, "initial", first), [])
+            for label, other in candidates:
+                if label not in found and names_match(full_name, other):
+                    found.append(label)
+        return found[:limit]
 
 
 class Command(BaseCommand):
@@ -70,10 +112,16 @@ class Command(BaseCommand):
 
     def check(self, hospital, rows):
         """Validate every row as the registration form would; flag possible duplicates against the
-        hospital's patients and against earlier rows of the file."""
+        hospital's patients and against earlier rows of the file. Both are held in one in-memory index (by
+        phone, CNIC, and date of birth + surname), so a row is compared only with the few that share a key."""
         valid, errors, duplicates = [], [], []
-        existing_mrns = set(Patient.objects.filter(hospital=hospital).values_list("mrn", flat=True))
-        seen_mrns, earlier = set(), []
+        index = DuplicateIndex()
+        existing_mrns = set()
+        for mrn, full_name, phone, cnic, dob in Patient.objects.filter(hospital=hospital).values_list(
+                "mrn", "full_name", "phone", "cnic", "date_of_birth").iterator(chunk_size=5000):
+            existing_mrns.add(mrn)
+            index.add(f"{mrn} {full_name}", full_name, phone, cnic, dob)
+        seen_mrns = set()
         for line, row in rows:
             data = {k: row.get(k, "") for k in COLUMNS if k != "mrn"}
             data["sex"] = SEX.get(data["sex"].lower(), data["sex"])
@@ -86,18 +134,12 @@ class Command(BaseCommand):
                 errors.append((line, f"mrn {mrn!r} is too long or already used"))
                 continue
             seen_mrns.add(mrn)
-            cleaned = form.cleaned_data
-            matches = [f"{p.mrn} {p.full_name}" for p in possible_duplicates(hospital, cleaned, limit=3)]
-            for other_line, other in earlier:
-                if ((cleaned["phone"] and cleaned["phone"] == other["phone"]) or (cleaned["cnic"] and cleaned["cnic"] == other["cnic"])
-                        or (cleaned["date_of_birth"] and cleaned["date_of_birth"] == other["date_of_birth"]
-                            and names_match(cleaned["full_name"], other["full_name"]))):
-                    matches.append(f"line {other_line} {other['full_name']}")
-                    break
+            c = form.cleaned_data
+            matches = index.matches(c["full_name"], c["phone"], c["cnic"], c["date_of_birth"])
             if matches:
-                duplicates.append((line, f"{cleaned['full_name']} ~ {', '.join(matches)}"))
-            earlier.append((line, cleaned))
-            valid.append((line, cleaned, mrn))
+                duplicates.append((line, f"{c['full_name']} ~ {', '.join(matches)}"))
+            index.add(f"line {line} {c['full_name']}", c["full_name"], c["phone"], c["cnic"], c["date_of_birth"])
+            valid.append((line, c, mrn))
         return valid, errors, duplicates
 
     def save(self, hospital, to_import):

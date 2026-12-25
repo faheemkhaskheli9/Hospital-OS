@@ -105,6 +105,41 @@ class SignInTests(TestCase):
         self.assertRedirects(self.client.post(reverse("two_factor"), {"code": "222222"}), reverse("login"))
         self.assertNotIn("_auth_user_id", self.client.session)
 
+    @override_settings(TWO_FACTOR_ROLES=["admin"], LOGIN_LOCKOUT_ATTEMPTS=3)
+    def test_wrong_codes_are_not_reset_by_signing_in_again(self):
+        Security.objects.create(user=self.admin.user, totp_secret=totp.new_secret(), totp_confirmed_at="2026-01-01T00:00Z")
+        for _ in range(2):  # sign in, one wrong code, sign out — the count must carry over
+            self.sign_in("boss")
+            self.client.post(reverse("two_factor"), {"code": "000000"})
+            self.client.logout()
+        self.sign_in("boss")
+        self.assertRedirects(self.client.post(reverse("two_factor"), {"code": "000000"}), reverse("login"))
+        # and the password sign-in itself is refused while the limit holds
+        self.assertContains(self.sign_in("boss"), "Too many failed sign-ins")
+        # a passed second factor (here: an old window) clears it
+        from datetime import timedelta
+
+        from django.utils import timezone
+        SignInEvent.objects.filter(action="2fa_failed").update(at=timezone.now() - timedelta(minutes=16))
+        self.assertRedirects(self.sign_in("boss"), reverse("home"), fetch_redirect_response=False)
+
+    def test_two_factor_roles_are_trimmed(self):
+        import os
+        import subprocess
+        import sys
+        env = {**os.environ, "DJANGO_2FA_ROLES": "admin, billing ,", "DJANGO_SETTINGS_MODULE": "config.settings"}
+        out = subprocess.run([sys.executable, "-c", "import django; django.setup(); from django.conf import settings; "
+                              "print(settings.TWO_FACTOR_ROLES)"], env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip(), "['admin', 'billing']")
+
+    def test_admin_cannot_reset_another_admin(self):
+        other_admin = self.member("boss2", self.a, Role.ADMIN)
+        self.client.force_login(self.admin.user)
+        self.assertNotContains(self.client.get(reverse("staff_list")), reverse("staff_reset_sign_in", args=[other_admin.pk]))
+        response = self.client.post(reverse("staff_reset_sign_in", args=[other_admin.pk]))
+        self.assertContains(response, "platform operator", status_code=400)
+        self.assertTrue(other_admin.user.check_password(PASSWORD))
+
     def test_totp_matches_rfc6238_vector(self):
         import base64
         secret = base64.b32encode(b"12345678901234567890").decode()
@@ -174,6 +209,17 @@ class OpsTests(TestCase):
         with mock.patch("config.ops.MigrationExecutor", side_effect=RuntimeError("db down")), self.assertLogs("hospitalos.health"):
             self.assertEqual(self.client.get(reverse("healthz")).status_code, 503)
 
+    def test_client_address_behind_the_proxy(self):
+        with self.settings(TRUST_X_FORWARDED_FOR=True):
+            self.client.post(reverse("login"), {"username": "x", "password": "y"},
+                             REMOTE_ADDR="172.18.0.5", HTTP_X_FORWARDED_FOR="1.2.3.4, 203.0.113.7")
+            self.client.post(reverse("login"), {"username": "x", "password": "y"},
+                             REMOTE_ADDR="172.18.0.5", HTTP_X_FORWARDED_FOR="not-an-ip")
+        self.client.post(reverse("login"), {"username": "x", "password": "y"},
+                         REMOTE_ADDR="172.18.0.5", HTTP_X_FORWARDED_FOR="203.0.113.9")  # setting off: header ignored
+        self.assertEqual(list(SignInEvent.objects.order_by("pk").values_list("ip", flat=True)),
+                         ["203.0.113.7", "172.18.0.5", "172.18.0.5"])
+
     def test_error_pages_leak_nothing(self):
         user = User.objects.create_user("x", password=PASSWORD)
         hospital = Hospital.objects.create(name="Alpha", mrn_prefix="A")
@@ -188,10 +234,14 @@ class OpsTests(TestCase):
             "request": {"method": "POST", "url": "https://h.example/patients/5/?q=Ali", "data": {"full_name": "Ali"},
                         "cookies": {"sessionid": "s"}, "headers": {"Cookie": "s"}, "query_string": "q=Ali"},
             "user": {"username": "boss"}, "breadcrumbs": {"values": [{"message": "SELECT ... Ali"}]},
-            "exception": {"values": [{"stacktrace": {"frames": [{"function": "f", "vars": {"name": "Ali"}}]}}]},
+            "exception": {"values": [{"type": "IntegrityError", "value": "Key (cnic)=(12345-1234567-1) Ali",
+                                      "stacktrace": {"frames": [{"function": "f", "vars": {"name": "Ali"}}]}}]},
+            "logentry": {"message": "Patient %s", "params": ["Ali"]}, "message": "Ali",
             "extra": {"patient": "Ali"}, "contexts": {"runtime": {"name": "CPython"}, "custom": {"x": "Ali"}},
         }
         scrubbed = scrub_event(event)
         self.assertEqual(scrubbed["request"], {"method": "POST", "url": "https://h.example/patients/5/"})
         self.assertNotIn("Ali", repr(scrubbed))
         self.assertEqual(scrubbed["contexts"], {"runtime": {"name": "CPython"}})
+        self.assertEqual(scrubbed["exception"]["values"][0]["type"], "IntegrityError")
+        self.assertNotIn("12345", repr(scrubbed))

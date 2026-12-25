@@ -1,9 +1,11 @@
 """Operational plumbing: request ids in logs, the health check, and error-tracking scrubbing."""
 import contextvars
+import ipaddress
 import logging
 import re
 import uuid
 
+from django.conf import settings
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.migrations.executor import MigrationExecutor
 from django.http import JsonResponse
@@ -11,6 +13,24 @@ from django.views.decorators.cache import never_cache
 
 request_id = contextvars.ContextVar("request_id", default="-")
 SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+class TrustedProxyMiddleware:
+    """Behind our own reverse proxy (DJANGO_TRUST_X_FORWARDED_FOR=1), REMOTE_ADDR is the proxy's address for
+    every request. The proxy appends the real client address as the last X-Forwarded-For entry, so use that:
+    sign-in throttling per address, the sign-in log and the audit log all read REMOTE_ADDR."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if settings.TRUST_X_FORWARDED_FOR:
+            last_hop = request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[-1].strip()
+            try:
+                request.META["REMOTE_ADDR"] = str(ipaddress.ip_address(last_hop))
+            except ValueError:
+                pass  # missing or malformed: keep the proxy's address rather than trust junk
+        return self.get_response(request)
 
 
 class RequestIdMiddleware:
@@ -61,8 +81,9 @@ SCRUBBED = "[scrubbed]"
 
 
 def scrub_event(event, hint=None):
-    """Sentry `before_send`: keep the URL path, method and stack, drop everything that can carry patient or
-    staff data — request body, query string, cookies, headers, user, and local variables in frames."""
+    """Sentry `before_send`: keep the URL path, method, exception types and stack, drop everything that can carry
+    patient or staff data — request body, query string, cookies, headers, user, local variables in frames, and
+    exception and log message texts (database errors quote row values)."""
     request = event.get("request")
     if request:
         url = request.get("url", "")
@@ -70,8 +91,14 @@ def scrub_event(event, hint=None):
     event.pop("user", None)
     event.pop("breadcrumbs", None)
     for exc in (event.get("exception") or {}).get("values", []):
+        if exc.get("value"):  # e.g. "DETAIL: Key (cnic)=(...) already exists": keep the type, drop the text
+            exc["value"] = SCRUBBED
         for frame in (exc.get("stacktrace") or {}).get("frames", []):
             frame.pop("vars", None)
+    if "logentry" in event:
+        event["logentry"] = {"message": SCRUBBED}
+    if event.get("message"):
+        event["message"] = SCRUBBED
     for key in ("extra", "contexts"):
         if key in event:
             event[key] = {k: v for k, v in event[key].items() if k in ("runtime", "os", "trace")}

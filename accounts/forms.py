@@ -17,7 +17,9 @@ class ThrottledAuthenticationForm(AuthenticationForm):
     def clean(self):
         username = (self.cleaned_data.get("username") or "").strip()
         ip = self.request.META.get("REMOTE_ADDR") if self.request else None
-        if (username and SignInEvent.recent_failures(username=username) >= settings.LOGIN_LOCKOUT_ATTEMPTS) or (
+        limit = settings.LOGIN_LOCKOUT_ATTEMPTS
+        if (username and (SignInEvent.recent_failures(username=username) >= limit
+                          or SignInEvent.two_factor_failures(username) >= limit)) or (
                 ip and SignInEvent.recent_failures(ip=ip) >= settings.LOGIN_LOCKOUT_IP_ATTEMPTS):
             SignInEvent.record(self.request, SignInEvent.Action.LOCKED, username=username)
             raise forms.ValidationError(self.error_messages["locked"], code="locked",
