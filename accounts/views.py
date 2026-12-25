@@ -3,10 +3,12 @@ from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView, PasswordChangeView
+from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
+from urllib.parse import quote
 from django.views.decorators.http import require_http_methods
 
 from . import totp
@@ -59,19 +61,23 @@ def two_factor(request):
         step = totp.matching_step(secret, form.cleaned_data["code"], after_step=security.totp_last_step)
         if step is None:
             SignInEvent.record(request, SignInEvent.Action.TWO_FACTOR_FAILED, user=request.user)
-            failures = SignInEvent.recent_failures(username=request.user.username, actions=(SignInEvent.Action.TWO_FACTOR_FAILED,))
-            if failures >= settings.LOGIN_LOCKOUT_ATTEMPTS:
+            if SignInEvent.two_factor_failures(request.user.username) >= settings.LOGIN_LOCKOUT_ATTEMPTS:
                 logout(request)
                 messages.error(request, "Too many wrong codes. Sign in again.")
                 return redirect("login")
             form.add_error("code", "That code is not right. Check your phone's time and enter the current code.")
         else:
-            security.totp_last_step = step
-            if setup:
-                security.totp_secret, security.totp_confirmed_at = secret, timezone.now()
-                request.session.pop(SETUP_SECRET_KEY, None)
-                SignInEvent.record(request, SignInEvent.Action.TWO_FACTOR_SETUP, user=request.user)
-            security.save()
+            with transaction.atomic():
+                # re-read under a row lock: two requests with the same code must not both pass
+                security = Security.objects.select_for_update().get(pk=security.pk)
+                if step <= security.totp_last_step or (setup and security.totp_confirmed_at is not None):
+                    return redirect(f"{request.path}?next={quote(request.POST.get('next', ''))}")
+                security.totp_last_step = step
+                if setup:
+                    security.totp_secret, security.totp_confirmed_at = secret, timezone.now()
+                    SignInEvent.record(request, SignInEvent.Action.TWO_FACTOR_SETUP, user=request.user)
+                security.save()
+            request.session.pop(SETUP_SECRET_KEY, None)
             request.session.cycle_key()
             request.session[TWO_FACTOR_SESSION_KEY] = True
             SignInEvent.record(request, SignInEvent.Action.TWO_FACTOR_OK, user=request.user)

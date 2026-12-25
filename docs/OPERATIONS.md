@@ -27,18 +27,25 @@ docker compose exec web python manage.py onboard_hospital "City General Hospital
   user's report ("it failed at 10:42") can be matched. A proxy's
   `X-Request-ID` is reused when it sends one.
 - Error tracking: set `SENTRY_DSN` (optional, `SENTRY_ENVIRONMENT`,
-  `APP_RELEASE`). Events keep the URL path, method and stack only: request
-  body, query string, cookies, headers, user, breadcrumbs and local variables
-  are removed before sending (`config/ops.py`), so no patient data leaves.
+  `APP_RELEASE`). Events keep the URL path, method, exception types and stack
+  only: request body, query string, cookies, headers, user, breadcrumbs, local
+  variables and exception/log message texts are removed before sending
+  (`config/ops.py`), so no patient data leaves.
 - Scheduled jobs: install `deploy/crontab.example` on the host (daily
   `deploy/backup.sh` + off-host copy, monthly audit archive). The restore drill
   stays manual.
 
 ## Sign-in security
 - **Throttling**: a username is refused for `LOGIN_LOCKOUT_MINUTES` (15) after
-  `LOGIN_LOCKOUT_ATTEMPTS` (5) failures in that window since its last success;
-  an address after `LOGIN_LOCKOUT_IP_ATTEMPTS` (30). The admin site's login
-  goes through the same form.
+  `LOGIN_LOCKOUT_ATTEMPTS` (5) failures in that window since its last success,
+  or 5 wrong authenticator codes since its last passed code (signing in again
+  does not reset those); an address after `LOGIN_LOCKOUT_IP_ATTEMPTS` (30).
+  The admin site's login goes through the same form.
+- **Client address**: behind the compose stack's proxy every request would come
+  from the proxy, so `DJANGO_TRUST_X_FORWARDED_FOR=1` (set in
+  `docker-compose.yml`) takes the client address from the last
+  `X-Forwarded-For` entry for throttling and the sign-in and audit logs. Set it
+  only when the app is reachable through your own proxy alone.
 - **Two-step sign-in**: roles in `DJANGO_2FA_ROLES` (default `admin` in
   production) and every superuser set up an authenticator app (TOTP) at their
   first sign-in and enter its code at every sign-in. Five wrong codes sign the
@@ -47,8 +54,8 @@ docker compose exec web python manage.py onboard_hospital "City General Hospital
   changed at the first sign-in; nothing else opens until then.
 - **Lost password or phone**: the hospital admin uses "Reset sign-in" on
   `/staff/` (new temporary password shown once, authenticator forgotten,
-  audited as `staff.reset_sign_in`). It is refused for accounts that also work
-  in another hospital and for superusers; the operator resets those:
+  audited as `staff.reset_sign_in`). It is refused for other admins, for accounts
+  that also work in another hospital and for superusers; the operator resets those:
   `docker compose exec web python manage.py reset_sign_in <username>`.
 - Every sign-in, failure, lockout and second-factor check is kept in
   `SignInEvent`, readable by superusers in `/admin/` (superusers only; set

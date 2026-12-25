@@ -17,8 +17,8 @@ Microsoft Authenticator) with the key shown; afterwards enter its 6-digit code a
 
 ## Daily
 - **Staff**: change a role, deactivate someone who left (they lose access at once), or **Reset sign-in**
-  for a forgotten password or lost phone (new temporary password, authenticator set up again). For someone
-  who also works in another hospital, ask the platform operator.
+  for a forgotten password or lost phone (new temporary password, authenticator set up again). For another
+  admin, or someone who also works in another hospital, ask the platform operator.
 - **Audit log**: who opened or changed what, filtered by patient MRN, user, action or date.
 - **Cash report** and **Reports**, and signing off till differences.
 - Discounts above the cap are given from your own login.

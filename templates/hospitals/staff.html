@@ -27,8 +27,8 @@
         </select></td>
         <td><input type="checkbox" name="is_active" form="staff-{{ m.pk }}" aria-label="{{ m.user.get_username }} active"{% if m.is_active %} checked{% endif %}></td>
         <td><form method="post" action="{% url 'staff_update' m.pk %}" id="staff-{{ m.pk }}">{% csrf_token %}<button type="submit">Save</button></form>
-          <form method="post" action="{% url 'staff_reset_sign_in' m.pk %}" style="display:inline"
-                onsubmit="return confirm('Give {{ m.user.get_username }} a new temporary password and reset their authenticator app?')">{% csrf_token %}<button type="submit">Reset sign-in</button></form></td>
+          {% if m.role != "admin" %}<form method="post" action="{% url 'staff_reset_sign_in' m.pk %}" style="display:inline"
+                onsubmit="return confirm('Give {{ m.user.get_username }} a new temporary password and reset their authenticator app?')">{% csrf_token %}<button type="submit">Reset sign-in</button></form>{% endif %}</td>
       {% endif %}
     </tr>
   {% endfor %}

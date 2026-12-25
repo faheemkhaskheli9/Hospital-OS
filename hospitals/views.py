@@ -131,14 +131,18 @@ def staff_update(request, pk):
 def staff_reset_sign_in(request, pk):
     """A staff member forgot their password or lost their phone: a new temporary password, shown once, that
     must be changed at the next sign-in, and their authenticator app forgotten (set up again). Only for
-    someone who works in no other hospital and is not a platform superuser, so an admin can never take
-    over an account another hospital relies on; for those, the operator runs `manage.py reset_sign_in`."""
+    someone who works in no other hospital, is not a platform superuser and is not an admin, so an admin can
+    never take over an account another hospital or another admin relies on; for those, the operator runs
+    `manage.py reset_sign_in`."""
     from accounts.models import Security, SignInEvent
 
     membership = get_object_or_404(Membership.objects.select_related("user"), pk=pk, hospital=request.hospital)
     user = membership.user
     if user.pk == request.user.pk:
         raise PermissionDenied
+    if membership.role == Membership.Role.ADMIN:
+        # an admin who could reset a fellow admin could sign in as them (and drop their authenticator)
+        return HttpResponseBadRequest("Another admin's sign-in is reset by the platform operator.")
     if user.is_superuser or user.memberships.exclude(hospital=request.hospital).exists():
         return HttpResponseBadRequest("This account also works elsewhere; ask the platform operator to reset it.")
     temp_password = secrets.token_urlsafe(12)

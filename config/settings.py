@@ -30,6 +30,7 @@ INSTALLED_APPS = [
     "billing",
 ]
 MIDDLEWARE = [
+    "config.ops.TrustedProxyMiddleware",
     "config.ops.RequestIdMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
@@ -101,7 +102,7 @@ LOGIN_LOCKOUT_IP_ATTEMPTS = int(os.environ.get("LOGIN_LOCKOUT_IP_ATTEMPTS", "30"
 LOGIN_LOCKOUT_MINUTES = int(os.environ.get("LOGIN_LOCKOUT_MINUTES", "15"))
 # Roles that must use an authenticator app at sign-in (superusers always do when this is not empty).
 # Admins by default in production; off in development unless set (DJANGO_2FA_ROLES="admin,billing").
-TWO_FACTOR_ROLES = [r for r in os.environ.get("DJANGO_2FA_ROLES", "" if DEBUG else "admin").split(",") if r.strip()]
+TWO_FACTOR_ROLES = [r.strip() for r in os.environ.get("DJANGO_2FA_ROLES", "" if DEBUG else "admin").split(",") if r.strip()]
 # /admin/ (Django admin, superusers only); set DJANGO_ADMIN_ENABLED=0 to remove it.
 ADMIN_ENABLED = os.environ.get("DJANGO_ADMIN_ENABLED", "1") == "1"
 LOGIN_REDIRECT_URL = "home"
@@ -128,6 +129,10 @@ if not DEBUG:
 
 if DEBUG:  # development and tests serve static files from the apps, so an empty STATIC_ROOT is expected
     warnings.filterwarnings("ignore", message="No directory at")
+
+# Only behind our own proxy (docker-compose sets it): take the client address from X-Forwarded-For's last entry.
+# Never set it when clients reach the app directly, or anyone could choose the address they are logged under.
+TRUST_X_FORWARDED_FOR = os.environ.get("DJANGO_TRUST_X_FORWARDED_FOR", "0") == "1"
 
 # The load balancer probes /healthz/ over plain HTTP.
 SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]

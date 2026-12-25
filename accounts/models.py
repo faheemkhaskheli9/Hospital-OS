@@ -44,12 +44,17 @@ class SignInEvent(models.Model):
                                   user=user, ip=ip or None)
 
     @classmethod
-    def recent_failures(cls, username="", ip=None, actions=(Action.FAILED,)):
-        """Failures in the lockout window since the last successful sign-in of that username."""
+    def two_factor_failures(cls, username):
+        return cls.recent_failures(username=username, actions=(cls.Action.TWO_FACTOR_FAILED,), reset_by=cls.Action.TWO_FACTOR_OK)
+
+    @classmethod
+    def recent_failures(cls, username="", ip=None, actions=(Action.FAILED,), reset_by=Action.LOGIN):
+        """Failures in the lockout window since that username's last `reset_by` event: a password sign-in for
+        password failures, a passed second factor for wrong codes (a new password sign-in must not reset those)."""
         since = timezone.now() - timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
         events = cls.objects.filter(at__gte=since)
         if username:
-            last_ok = events.filter(username__iexact=username, action=cls.Action.LOGIN).order_by("-at").values_list("at", flat=True).first()
+            last_ok = events.filter(username__iexact=username, action=reset_by).order_by("-at").values_list("at", flat=True).first()
             failures = events.filter(username__iexact=username, action__in=actions)
             return failures.filter(at__gt=last_ok).count() if last_ok else failures.count()
         return events.filter(ip=ip, action__in=actions).count()

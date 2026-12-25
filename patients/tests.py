@@ -277,6 +277,16 @@ class ImportPatientsTests(TestCase):
             self.run_import(csv_text, "--commit")
         self.assertEqual(Patient.objects.filter(hospital=self.a).count(), 4)
 
+    def test_large_file_checks_in_linear_time(self):
+        import time
+        letters = lambda n: "".join("bcdfghjklm"[int(d)] + "r" for d in f"{n:05d}")  # distinct names, no doubled letters
+        rows = "".join(f"Person {letters(i)},M,1980-01-{i % 28 + 1:02d},0300{i:07d},,\n" for i in range(20000))
+        start = time.monotonic()
+        out = self.run_import("full_name,sex,date_of_birth,phone,cnic,address\n" + rows + f"Person {letters(5)},M,1980-01-06,,,\n")
+        self.assertLess(time.monotonic() - start, 60)
+        self.assertIn("20001 rows: 20000 to import, 0 with errors, 1 possible duplicates", out)
+        self.assertIn(f"~ line 7 Person {letters(5)}", out)
+
     def test_errors_refuse_everything_and_bad_header(self):
         from django.core.management.base import CommandError
         with self.assertRaises(CommandError):
